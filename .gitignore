@@ -1,0 +1,11 @@
+# Dependencias y entornos (se reinstalan con npm install / pip install -r requirements.txt)
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Compilados
+frontend/dist/
+
+# Vercel
+.vercel/
