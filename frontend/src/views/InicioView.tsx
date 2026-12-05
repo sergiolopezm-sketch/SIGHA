@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
-import { KpiData, AlertaAlgedonicaData } from '../types';
+import { KpiData, AlertaAlgedonicaData, AvisoCambio } from '../types';
+import { BloqueDiagnostico, GrillaKpis } from '../components/KpiTablero';
 import {
   Calendar, AlertOctagon, CheckCircle2, Clock,
-  ArrowRight, ShieldCheck, HelpCircle, Activity, PlayCircle
+  ArrowRight, ShieldCheck, HelpCircle, Activity, PlayCircle, Bell
 } from 'lucide-react';
 
 interface InicioViewProps {
@@ -14,12 +15,11 @@ interface InicioViewProps {
 export const InicioView: React.FC<InicioViewProps> = ({ onNavegar, alerta }) => {
   const [kpi, setKpi] = useState<KpiData | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [avisos, setAvisos] = useState<AvisoCambio[]>([]);
 
   useEffect(() => {
-    api.getKpi().then(data => {
-      setKpi(data);
-      setCargando(false);
-    });
+    api.getKpi().then(setKpi).catch(() => setKpi(null)).finally(() => setCargando(false));
+    api.getAvisos().then(setAvisos).catch(() => setAvisos([]));
   }, []);
 
   return (
@@ -85,89 +85,34 @@ export const InicioView: React.FC<InicioViewProps> = ({ onNavegar, alerta }) => 
         </div>
       )}
 
-      {/* Tarjeta SEPARADA: Antecedentes del Diagnóstico (K1 y K2) */}
-      <div className="bg-amber-50/70 border border-amber-200 p-5 rounded-xl">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center space-x-2">
-            <HelpCircle className="w-4 h-4 text-amber-700" />
-            <h2 className="text-xs font-bold text-amber-900 uppercase tracking-wider">
-              Antecedentes del Diagnóstico (Encuesta Exploratoria Estudiantil)
-            </h2>
-          </div>
-          <span className="text-[11px] text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded font-medium">
-            Muestra voluntaria no probabilística (n = 29) · No se mezcla con series operativas
-          </span>
+      {/* Avisos de cambios publicados (RF10) */}
+      {avisos.length > 0 && (
+        <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl text-xs text-blue-950 space-y-1">
+          <div className="font-bold flex items-center gap-1.5"><Bell className="w-4 h-4" /> Avisos de cambio de horario</div>
+          {avisos.slice(0, 5).map((a) => (
+            <div key={a.id}>{a.fecha} · {a.mensaje}</div>
+          ))}
         </div>
+      )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-white p-4 rounded-lg border border-amber-200 shadow-xs">
-            <div className="text-xs text-slate-500 font-medium">K1 · Choques Horarios Percibidos</div>
-            <div className="text-2xl font-black text-amber-700 mt-1">
-              62.1 % <span className="text-xs font-semibold text-slate-500">(18 de 29 estudiantes)</span>
-            </div>
-            <p className="text-[11px] text-slate-600 mt-1 leading-snug">
-              Estudiantes que reportaron haber experimentado topes de asignaturas durante su permanencia en la carrera. Fuente: Diagnóstico preliminar del informe.
-            </p>
-          </div>
-
-          <div className="bg-white p-4 rounded-lg border border-amber-200 shadow-xs">
-            <div className="text-xs text-slate-500 font-medium">K2 · Cambios Horarios Percibidos</div>
-            <div className="text-2xl font-black text-amber-700 mt-1">
-              55.2 % <span className="text-xs font-semibold text-slate-500">(16 de 29 estudiantes)</span>
-            </div>
-            <p className="text-[11px] text-slate-600 mt-1 leading-snug">
-              Estudiantes que experimentaron modificaciones sobre los horarios publicados en semestres previos.
-            </p>
-          </div>
-        </div>
-      </div>
+      {kpi && <BloqueDiagnostico data={kpi} />}
 
       {/* KPI Operativos del Sistema (K3 a K7) */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-        <div className="flex items-center justify-between mb-4">
+      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-3">
+        <div className="flex items-center justify-between">
           <div>
             <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-              Indicadores Operativos del Proceso Horario (K3 – K7 · S4)
+              Indicadores operativos K3–K7 (todas las escuelas)
             </h2>
             <p className="text-xs text-slate-500">
-              Calculados en tiempo real sobre las propuestas, conciliaciones y versiones vigentes del período 2026-1.
+              Calculados desde los registros. Filtros por escuela, período y corte en "Indicadores y Analítica".
             </p>
           </div>
-          <div className="text-xs text-slate-400">
-            Corte: {kpi ? kpi.fecha_corte : 'Calculando...'}
-          </div>
+          <button onClick={() => onNavegar('kpi')} className="text-xs text-blue-700 font-semibold">Ver tablero →</button>
         </div>
-
         {cargando ? (
           <div className="p-8 text-center text-slate-400 text-xs">Cargando métricas del sistema...</div>
-        ) : kpi ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            {Object.entries(kpi.kpis_operativos).map(([key, item]) => (
-              <div key={key} className="bg-slate-50 p-3.5 rounded-lg border border-slate-200 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-semibold">
-                    <span>{key}</span>
-                    <span className="text-[9px] bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded">
-                      {item.numerador}/{item.denominador}
-                    </span>
-                  </div>
-                  <div className="text-xs font-medium text-slate-700 mt-1 truncate" title={item.nombre}>
-                    {item.nombre}
-                  </div>
-                </div>
-
-                <div className="mt-3">
-                  <div className="text-xl font-black text-blue-900">
-                    {item.valor !== 'No calculable' ? `${item.valor} ${item.unidad}` : 'No calculable'}
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5 leading-tight line-clamp-2" title={item.interpretacion}>
-                    {item.interpretacion}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : null}
+        ) : kpi ? <GrillaKpis data={kpi} compacta /> : null}
       </div>
 
       {/* Circuito de Gobernanza Horaria (Los 5 Subsistemas) */}

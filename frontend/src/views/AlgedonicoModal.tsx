@@ -29,6 +29,7 @@ export const AlgedonicoModal: React.FC<AlgedonicoModalProps> = ({
   };
 
   const esDirecta = alerta.via === 'alerta_directa_s5';
+  const [decision, setDecision] = React.useState('');
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
@@ -61,6 +62,11 @@ export const AlgedonicoModal: React.FC<AlgedonicoModalProps> = ({
           <div className="space-y-1 text-slate-700">
             <div><strong>Asignatura Crítica:</strong> {alerta.asignatura_nombre} ({alerta.nivel}º Semestre ICI)</div>
             <div><strong>Motivo del Disparo:</strong> {alerta.motivo}</div>
+            {alerta.regla_disparo && <div><strong>Regla automática:</strong> {alerta.regla_disparo}</div>}
+            <div><strong>Fecha de disparo:</strong> {alerta.fecha_disparo}{alerta.periodo ? ` · Período ${alerta.periodo}` : ''}</div>
+            {alerta.fecha_recepcion && (
+              <div><strong>Recibida en S5:</strong> {alerta.fecha_recepcion} por {alerta.recibida_por}</div>
+            )}
             <div><strong>Responsable Asignado:</strong> {alerta.responsable}</div>
             <div><strong>Alternativas Examinadas:</strong> {alerta.alternativas_examinadas || 'Evaluando reasignación docente y préstamo de espacio.'}</div>
           </div>
@@ -93,14 +99,40 @@ export const AlgedonicoModal: React.FC<AlgedonicoModalProps> = ({
 
           <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
             {alerta.nivel_actual === 'S5' ? (
-              <span className="text-red-800 font-bold text-center flex-1">
-                Alerta en S5 (Consejo de Facultad){esDirecta ? ' · vía directa' : ' · vía ordinaria'}
-              </span>
+              !puede(rol, 'recibir_cerrar_alerta') ? (
+                <span className="text-red-800 font-bold text-center flex-1">
+                  Alerta en S5 (Consejo de Facultad){esDirecta ? ' · vía directa' : ' · vía ordinaria'}. Solo S5 la recibe y cierra.
+                </span>
+              ) : !alerta.fecha_recepcion ? (
+                <button
+                  onClick={() => ejecutar(() => api.recibirAlerta(alerta.id))}
+                  className="flex-1 bg-red-700 hover:bg-red-800 text-white font-bold py-2 rounded-lg shadow"
+                >
+                  Acusar recibo en S5
+                </button>
+              ) : (
+                <div className="flex-1 space-y-2">
+                  <textarea
+                    value={decision}
+                    onChange={(e) => setDecision(e.target.value)}
+                    placeholder="Decisión de S5 (obligatoria para cerrar el expediente)"
+                    className="w-full border border-slate-300 rounded p-2 text-xs"
+                    rows={2}
+                  />
+                  <button
+                    onClick={() => ejecutar(() => api.cerrarAlerta(alerta.id, decision, 'Decisión del Consejo de Facultad'))}
+                    disabled={!decision.trim()}
+                    className="w-full bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white font-bold py-2 rounded-lg"
+                  >
+                    Registrar decisión y cerrar
+                  </button>
+                </div>
+              )
             ) : (
               <>
                 {puede(rol, 'escalar_alerta') ? (
                   <button
-                    onClick={() => ejecutar(api.escalarAlgedonico)}
+                    onClick={() => ejecutar(() => api.escalarAlgedonico(alerta.id))}
                     className="flex-1 bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg flex items-center justify-center space-x-1 shadow transition"
                   >
                     <ArrowUpRight className="w-4 h-4" />
@@ -111,7 +143,7 @@ export const AlgedonicoModal: React.FC<AlgedonicoModalProps> = ({
                 )}
                 {puede(rol, 'alerta_directa_s5') ? (
                   <button
-                    onClick={() => ejecutar(() => api.alertaDirectaS5())}
+                    onClick={() => ejecutar(() => api.alertaDirectaS5(alerta.id))}
                     className="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2 rounded-lg flex items-center justify-center space-x-1 shadow transition"
                   >
                     <AlertOctagon className="w-4 h-4" />

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
-import { VersionHorario, ProgramacionEstado } from '../types';
+import { VersionHorario, ProgramacionEstado, ComparacionVersion } from '../types';
+import { Ayuda } from '../components/Ayuda';
 import { FileCheck, CheckCircle2, AlertCircle, GitCompare, ArrowRight, Shield, CalendarCheck } from 'lucide-react';
 import { useRol, puede, SinPermiso, ETIQUETA_ROL, Accion } from '../permisos';
 
@@ -10,8 +11,27 @@ export const VersionesView: React.FC = () => {
   const [cargando, setCargando] = useState<boolean>(true);
   const [errorTransicion, setErrorTransicion] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
-  const [diffAbierto, setDiffAbierto] = useState<boolean>(false);
+  const [diffAbierto, setDiffAbierto] = useState<boolean>(window.location.hash === '#comparar');
+  const [diffId, setDiffId] = useState<number | null>(null);
+  const [diff, setDiff] = useState<ComparacionVersion | null>(null);
+  const [errorDiff, setErrorDiff] = useState<string | null>(null);
   const rol = useRol();
+
+  // Versiones que tienen una anterior con la cual compararse
+  const comparables = versiones.filter((v) => v.numero_version > 1);
+
+  useEffect(() => {
+    if (!diffAbierto) return;
+    const id = diffId ?? (comparables.length ? comparables[comparables.length - 1].propuesta_id : null);
+    if (id === null) {
+      setDiff(null);
+      setErrorDiff('Aún no hay secciones con más de una versión. Concilie un conflicto para generar la versión 2.');
+      return;
+    }
+    setDiffId(id);
+    setErrorDiff(null);
+    api.compararVersion(id).then(setDiff).catch((e) => setErrorDiff(e.message));
+  }, [diffAbierto, diffId, versiones.length]);
 
   const cargarVersiones = async () => {
     setCargando(true);
@@ -33,8 +53,14 @@ export const VersionesView: React.FC = () => {
   const handleTransicion = async (propId: number, nuevoEstado: string) => {
     setErrorTransicion(null);
     setMensaje(null);
+    let fundamento = 'Validación y avance de ciclo de vida';
+    if (nuevoEstado === 'aprobado') {
+      const texto = window.prompt('Fundamento de la aprobación (queda registrado con su rol y la fecha):', '');
+      if (texto === null) return;
+      fundamento = texto;
+    }
     try {
-      await api.avanzarVersion(propId, nuevoEstado, ETIQUETA_ROL[rol], "Validación y avance de ciclo de vida");
+      await api.avanzarVersion(propId, nuevoEstado, ETIQUETA_ROL[rol], fundamento);
       await cargarVersiones();
     } catch (e: any) {
       setErrorTransicion(e.message || "Error al avanzar estado de versión");
@@ -92,7 +118,7 @@ export const VersionesView: React.FC = () => {
           className="flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-3.5 py-2 rounded-lg shadow-sm transition"
         >
           <GitCompare className="w-4 h-4" />
-          <span>{diffAbierto ? 'Ocultar Comparador Diff' : 'Ver Comparador Diff (v1 vs v2)'}</span>
+          <span>{diffAbierto ? 'Ocultar comparador' : 'Comparar versiones'}</span>
         </button>
       </div>
 
@@ -128,7 +154,7 @@ export const VersionesView: React.FC = () => {
               <div className="text-amber-800 font-semibold">Sin programación publicada en este período.</div>
             )}
             <div className="text-slate-500">
-              Secciones aprobadas: {programacion.secciones_aprobadas}/{programacion.secciones_totales} · Bloqueantes abiertos: {programacion.bloqueantes_abiertos}
+              Secciones aprobadas o publicadas: {programacion.secciones_aprobadas}/{programacion.secciones_totales} · Versiones nuevas por publicar: {programacion.versiones_nuevas_aprobadas} · Bloqueantes abiertos: {programacion.bloqueantes_abiertos}
               {programacion.secciones_pendientes.length > 0 && (
                 <> · Pendientes: {programacion.secciones_pendientes.join(', ')}</>
               )}
@@ -151,55 +177,58 @@ export const VersionesView: React.FC = () => {
         </div>
       )}
 
-      {/* Comparador Visual Diff */}
+      <Ayuda titulo="¿Cómo funciona la publicación?">
+        <p>Cada sección avanza Borrador → En revisión → Validado → Aprobado. La aprobación exige un fundamento y no se permite con bloqueos abiertos.</p>
+        <p>La autoridad S3 publica la <strong>programación completa del período</strong>; la anterior queda como historial. Si se cambia un horario ya publicado, se crea una versión nueva (la anterior no se modifica), se repite la aprobación y, al publicar, se genera un aviso para los estudiantes.</p>
+      </Ayuda>
+
+      {/* Comparador de versiones (datos reales) */}
       {diffAbierto && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <GitCompare className="w-4 h-4 text-blue-600" />
-              Comparador Lado a Lado: Versión v1 (Borrador con conflicto) vs Versión v2 (Conciliada y aprobada)
+              <GitCompare className="w-4 h-4 text-blue-600" /> Comparación de versiones por sección
             </h2>
-            <span className="text-xs text-slate-400">Asignatura: Álgebra (23012) · Sección 1</span>
+            {comparables.length > 0 && (
+              <select value={diffId ?? ''} onChange={(e) => setDiffId(Number(e.target.value))}
+                className="border border-slate-300 rounded px-2 py-1 text-xs" aria-label="Versión a comparar">
+                {comparables.map((v) => (
+                  <option key={v.propuesta_id} value={v.propuesta_id}>
+                    {v.asignatura_nombre} ({v.asignatura_codigo}) · v{v.numero_version - 1} → v{v.numero_version}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Lado Izquierdo: v1 */}
-            <div className="p-4 rounded-lg bg-red-50/50 border border-red-200 text-xs space-y-2">
-              <div className="flex justify-between items-center font-bold text-red-900">
-                <span>Versión v1 (Original Inicial)</span>
-                <span className="bg-red-200 text-red-900 px-2 py-0.5 rounded text-[10px]">Borrador Histórico</span>
+          {errorDiff && <div className="text-xs text-slate-500">{errorDiff}</div>}
+          {diff && (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                {[['antes', diff.version_anterior, 'bg-red-50/50 border-red-200'], ['despues', diff.version_nueva, 'bg-emerald-50/50 border-emerald-200']].map(([lado, ver, clase]: any) => (
+                  <div key={lado} className={`p-4 rounded-lg border space-y-2 ${clase}`}>
+                    <div className="font-bold text-slate-900 flex justify-between">
+                      <span>Versión v{ver.numero}</span>
+                      <span className="text-[10px] uppercase bg-white/70 px-2 py-0.5 rounded">{ver.estado}</span>
+                    </div>
+                    {(diff as any)[lado].map((ses: any, i: number) => (
+                      <div key={i} className="text-slate-700 space-y-0.5">
+                        <div><strong>{ses.tipo}:</strong> {ses.dia} {ses.horario} (bloques {ses.bloques})</div>
+                        <div>Sala {ses.sala} · {ses.docente} · {ses.cupo} cupos</div>
+                      </div>
+                    ))}
+                  </div>
+                ))}
               </div>
-              <div className="space-y-1 text-slate-700">
-                <div><strong>Día y Horario:</strong> Lunes 08:00 - 09:30 (Bloques 01-02)</div>
-                <div><strong>Aula:</strong> CETEC-101 (Capacidad 45)</div>
-                <div><strong>Docente:</strong> Docente 02 (Álgebra)</div>
-                <div className="text-red-700 font-semibold pt-1">
-                  ⚠️ Conflicto detectado: Colisión H02 con Cálculo Diferencial en la misma sala.
+              <div className="text-xs space-y-1 bg-slate-50 border border-slate-200 rounded p-3">
+                <div><strong>Diferencias:</strong> {diff.diferencias.length === 0 ? 'ninguna' :
+                  diff.diferencias.map((d) => `${d.campo}: ${d.antes} → ${d.despues}`).join(' · ')}
+                  {diff.cambio_bloque && <span className="ml-2 text-amber-800 font-semibold">(cambio de bloque)</span>}
                 </div>
+                <div><strong>Motivo:</strong> {diff.motivo.length ? diff.motivo.map((m) => `${m.motivo} (${m.actor}, ${m.fecha})`).join(' · ') : 'sin registro'}</div>
+                <div><strong>Autorización:</strong> {diff.autorizacion ? `${diff.autorizacion.autoridad}, ${diff.autorizacion.fecha}: "${diff.autorizacion.fundamento}"` : 'pendiente de aprobación'}</div>
               </div>
-            </div>
-
-            {/* Lado Derecho: v2 */}
-            <div className="p-4 rounded-lg bg-emerald-50/50 border border-emerald-200 text-xs space-y-2">
-              <div className="flex justify-between items-center font-bold text-emerald-900">
-                <span>Versión v2 (Propuesta Conciliada)</span>
-                <span className="bg-emerald-200 text-emerald-900 px-2 py-0.5 rounded text-[10px]">Aprobada S3</span>
-              </div>
-              <div className="space-y-1 text-slate-700">
-                <div><strong>Día y Horario:</strong> <span className="bg-emerald-100 px-1 font-bold">Martes 08:00 - 09:30</span> (Bloques 01-02)</div>
-                <div><strong>Aula:</strong> CETEC-101 (Capacidad 45)</div>
-                <div><strong>Docente:</strong> Docente 02 (Álgebra)</div>
-                <div className="text-emerald-700 font-semibold pt-1">
-                  ✓ Validación superada: sin colisión H02. Aprobada por S3; entra en vigencia al publicarse la programación del período.
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-3 bg-slate-50 rounded border border-slate-200 text-[11px] text-slate-600 flex items-center justify-between">
-            <span><strong>Motivo del cambio:</strong> Conciliación S2 por superposición de uso de sala H02. Aprobado formalmente bajo expediente S3-2026-001.</span>
-            <span className="text-slate-400 font-mono">Trazabilidad inmutable</span>
-          </div>
+            </>
+          )}
         </div>
       )}
 

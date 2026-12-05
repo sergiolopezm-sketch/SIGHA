@@ -16,6 +16,7 @@ export type Accion =
   | 'publicar_programacion'
   | 'escalar_alerta'
   | 'alerta_directa_s5'
+  | 'recibir_cerrar_alerta'
   | 'importar_datos';
 
 const MATRIZ: Record<Accion, RolUsuario[]> = {
@@ -29,6 +30,7 @@ const MATRIZ: Record<Accion, RolUsuario[]> = {
   publicar_programacion: ['autoridad_s3'],
   escalar_alerta: ['coordinador_s2', 'autoridad_s3'],
   alerta_directa_s5: ['director_escuela', 'unidad_prestadora', 'coordinador_s2', 'autoridad_s3'],
+  recibir_cerrar_alerta: ['politica_s5'],
   importar_datos: ['coordinador_s2'],
 };
 
@@ -37,6 +39,7 @@ export const ETIQUETA_ROL: Record<RolUsuario, string> = {
   unidad_prestadora: 'Jefe Depto. Prestador',
   coordinador_s2: 'Coordinador Horario (S2)',
   autoridad_s3: 'Autoridad Facultativa (S3)',
+  politica_s5: 'Consejo de Facultad (S5)',
   auditor_s3_star: 'Auditor de Calidad (S3*)',
   usuario_consulta: 'Estudiante / Consulta',
 };

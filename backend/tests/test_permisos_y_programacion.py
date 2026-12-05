@@ -112,7 +112,8 @@ def test_publicacion_bloqueada_con_h05_abierto():
 def _aprobar(prop_id):
     for estado, rol in [("en_revision", "coordinador_s2"), ("validado", "coordinador_s2"), ("aprobado", "autoridad_s3")]:
         r = _post("/api/versiones/avanzar-estado", rol,
-                  {"propuesta_id": prop_id, "nuevo_estado": estado, "autorizado_por": rol})
+                  {"propuesta_id": prop_id, "nuevo_estado": estado, "autorizado_por": rol,
+                   "fundamento": "Sin bloqueos tras revalidar"})
         assert r.status_code == 200, r.text
 
 

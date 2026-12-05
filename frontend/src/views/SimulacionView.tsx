@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Search, Calendar, AlertTriangle, CheckCircle, Info } from 'lucide-react';
+import { Ayuda, TEXTOS_AYUDA } from '../components/Ayuda';
 
 export const SimulacionView: React.FC = () => {
   const [seleccionadas, setSeleccionadas] = useState<string[]>([
@@ -24,6 +25,12 @@ export const SimulacionView: React.FC = () => {
           </h1>
         </div>
       </div>
+
+      <Ayuda titulo="Ayuda para estudiantes" abiertaInicial>
+        {TEXTOS_AYUDA.simulador}
+        {TEXTOS_AYUDA.choque}
+        {TEXTOS_AYUDA.rolEstudiante}
+      </Ayuda>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">

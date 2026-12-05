@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { RolUsuario, AlertaAlgedonicaData } from './types';
-import { api, setRolApi } from './api';
+import { RolUsuario, AlertaAlgedonicaData, SesionUsuario } from './types';
+import { api, setRolApi, setTokenApi } from './api';
 import { RolContext, AvisoSoloLectura } from './permisos';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
@@ -22,7 +22,8 @@ export const App: React.FC = () => {
   // Enlaces directos: #grilla abre una vista y ?rol=usuario_consulta fija el rol inicial
   // (#expediente abre el canal algedónico con el expediente activo desplegado)
   const hashInicial = window.location.hash.replace('#', '') || 'inicio';
-  const vistaInicial = hashInicial === 'expediente' ? 'algedonico' : hashInicial;
+  // (#comparar abre Control de versiones con el comparador desplegado)
+  const vistaInicial = hashInicial === 'expediente' ? 'algedonico' : hashInicial === 'comparar' ? 'versiones' : hashInicial;
   const rolInicial = (new URLSearchParams(window.location.search).get('rol') as RolUsuario) || 'coordinador_s2';
   const [vistaActual, setVistaActualState] = useState<string>(vistaInicial);
   const [rolActual, setRolActual] = useState<RolUsuario>(() => {
@@ -55,12 +56,22 @@ export const App: React.FC = () => {
     setRolActual(rol);
   };
 
+  // Sesión autenticada de prueba: el rol queda fijado por la cuenta
+  const [sesion, setSesion] = useState<SesionUsuario | null>(null);
+  const cambiarSesion = (s: SesionUsuario | null) => {
+    setTokenApi(s ? s.token : null);
+    setSesion(s);
+    if (s) cambiarRol(s.rol);
+  };
+
   return (
     <RolContext.Provider value={rolActual}>
     <div className="min-h-screen flex flex-col bg-slate-50 font-sans">
       <Header
         rolActual={rolActual}
         onCambiarRol={cambiarRol}
+        sesion={sesion}
+        onSesion={cambiarSesion}
         alertaAlgedonica={alertaAlgedonica}
         onAbrirAlgedonico={() => setModalAlgedonicoAbierto(true)}
       />

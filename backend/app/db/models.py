@@ -3,7 +3,8 @@ Incorporates optimistic concurrency, audit metadata and data classification on e
 """
 from datetime import datetime
 from sqlalchemy import (
-    Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Float, Table
+    Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Float, Table,
+    CheckConstraint, UniqueConstraint, Index, text
 )
 from sqlalchemy.orm import relationship
 from app.db.database import Base
@@ -14,7 +15,8 @@ prerrequisitos_tabla = Table(
     "asignatura_prerrequisito",
     Base.metadata,
     Column("asignatura_id", Integer, ForeignKey("asignatura_plan.id"), primary_key=True),
-    Column("prerrequisito_id", Integer, ForeignKey("asignatura_plan.id"), primary_key=True)
+    Column("prerrequisito_id", Integer, ForeignKey("asignatura_plan.id"), primary_key=True),
+    CheckConstraint("asignatura_id <> prerrequisito_id", name="ck_prerrequisito_no_propio"),
 )
 
 
@@ -78,6 +80,15 @@ class UnidadPrestadora(Base, AuditoriaBase):
 
 class AsignaturaPlan(Base, AuditoriaBase):
     __tablename__ = "asignatura_plan"
+    __table_args__ = (
+        UniqueConstraint("plan_id", "codigo", name="uq_asig_plan_codigo"),
+        CheckConstraint("nivel BETWEEN 1 AND 12", name="ck_asig_nivel"),
+        CheckConstraint("horas_teoria >= 0", name="ck_asig_horas_teoria"),
+        CheckConstraint("horas_lab >= 0", name="ck_asig_horas_lab"),
+        CheckConstraint("creditos >= 0", name="ck_asig_creditos"),
+        CheckConstraint("periodicidad IN ('Anual', 'Semestral')", name="ck_asig_periodicidad"),
+        CheckConstraint("requisito_nivel IS NULL OR requisito_nivel BETWEEN 1 AND 12", name="ck_asig_req_nivel"),
+    )
     id = Column(Integer, primary_key=True, index=True)
     plan_id = Column(Integer, ForeignKey("plan_curricular.id"), nullable=False)
     codigo = Column(String(20), nullable=False, index=True)
@@ -89,6 +100,15 @@ class AsignaturaPlan(Base, AuditoriaBase):
     obligatoria = Column(Boolean, default=True, nullable=False)
     modalidad = Column(String(50), default="Presencial", nullable=False)
     unidad_prestadora_id = Column(Integer, ForeignKey("unidad_prestadora.id"), nullable=True)
+    # Campos de la planilla curricular (fuente documental)
+    regimen = Column(String(20), default="Semestral", nullable=False)
+    periodicidad = Column(String(20), default="Semestral", nullable=False)  # Anual / Semestral
+    requisito_original = Column(String(100), nullable=True)  # texto literal de la celda
+    requisito_nivel = Column(Integer, nullable=True)  # requisito por nivel (ej. "7º Nivel" -> 7)
+    fuente = Column(String(200), nullable=True)  # archivo / hoja / fila
+    # Atributos NO certificados por la planilla: se marcan como simulados
+    obligatoria_origen = Column(String(20), default="simulado", nullable=False)
+    prestador_origen = Column(String(20), default="simulado", nullable=False)
 
     plan = relationship("PlanCurricular", back_populates="asignaturas")
     unidad_prestadora = relationship("UnidadPrestadora", back_populates="asignaturas")
@@ -130,6 +150,7 @@ class Hito(Base, AuditoriaBase):
 
 class Docente(Base, AuditoriaBase):
     __tablename__ = "docente"
+    __table_args__ = (CheckConstraint("jornada_horas >= 0", name="ck_docente_jornada"),)
     id = Column(Integer, primary_key=True, index=True)
     alias = Column(String(100), nullable=False, unique=True)  # ej: "Docente 01 (Cálculo)"
     prestador_id = Column(Integer, ForeignKey("unidad_prestadora.id"), nullable=False)
@@ -144,6 +165,7 @@ class Docente(Base, AuditoriaBase):
 
 class Sala(Base, AuditoriaBase):
     __tablename__ = "sala"
+    __table_args__ = (CheckConstraint("capacidad > 0", name="ck_sala_capacidad"),)
     id = Column(Integer, primary_key=True, index=True)
     codigo = Column(String(50), nullable=False, unique=True)  # ej: "CETEC-201", "LAB-COMP-01"
     tipo = Column(String(50), default="Aula Teórica", nullable=False)  # Aula Teórica, Laboratorio Computación, Taller
@@ -157,6 +179,14 @@ class Sala(Base, AuditoriaBase):
 
 class Disponibilidad(Base, AuditoriaBase):
     __tablename__ = "disponibilidad"
+    __table_args__ = (
+        CheckConstraint("bloque_numero BETWEEN 1 AND 14", name="ck_disp_bloque"),
+        CheckConstraint(
+            "(recurso_tipo = 'docente' AND docente_id IS NOT NULL AND sala_id IS NULL) OR "
+            "(recurso_tipo = 'sala' AND sala_id IS NOT NULL AND docente_id IS NULL)",
+            name="ck_disp_recurso_exclusivo"),
+        UniqueConstraint("recurso_tipo", "docente_id", "sala_id", "dia", "bloque_numero", name="uq_disponibilidad"),
+    )
     id = Column(Integer, primary_key=True, index=True)
     recurso_tipo = Column(String(20), nullable=False)  # "docente" o "sala"
     docente_id = Column(Integer, ForeignKey("docente.id"), nullable=True)
@@ -186,6 +216,11 @@ class ExcepcionDisponibilidad(Base, AuditoriaBase):
 
 class RequerimientoDocente(Base, AuditoriaBase):
     __tablename__ = "requerimiento_docente"
+    __table_args__ = (
+        CheckConstraint("horas_teoria >= 0 AND horas_lab >= 0", name="ck_req_horas"),
+        CheckConstraint("secciones_estimadas > 0", name="ck_req_secciones"),
+        CheckConstraint("cupo_estimado >= 0", name="ck_req_cupo"),
+    )
     id = Column(Integer, primary_key=True, index=True)
     escuela_id = Column(Integer, ForeignKey("escuela.id"), nullable=False)
     prestador_id = Column(Integer, ForeignKey("unidad_prestadora.id"), nullable=False)
@@ -209,6 +244,11 @@ class RequerimientoDocente(Base, AuditoriaBase):
 
 class RespuestaDocente(Base, AuditoriaBase):
     __tablename__ = "respuesta_docente"
+    __table_args__ = (
+        UniqueConstraint("requerimiento_id", "revision", name="uq_resp_revision"),
+        CheckConstraint("factibilidad IN ('confirmado', 'condicionado', 'no_factible')", name="ck_resp_factibilidad"),
+        CheckConstraint("revision > 0", name="ck_resp_revision"),
+    )
     id = Column(Integer, primary_key=True, index=True)
     requerimiento_id = Column(Integer, ForeignKey("requerimiento_docente.id"), nullable=False)
     revision = Column(Integer, default=1, nullable=False)
@@ -225,6 +265,11 @@ class RespuestaDocente(Base, AuditoriaBase):
 
 class Seccion(Base, AuditoriaBase):
     __tablename__ = "seccion"
+    __table_args__ = (
+        UniqueConstraint("asignatura_plan_id", "periodo_id", "numero", name="uq_seccion"),
+        CheckConstraint("cupo >= 0", name="ck_seccion_cupo"),
+        CheckConstraint("numero > 0", name="ck_seccion_numero"),
+    )
     id = Column(Integer, primary_key=True, index=True)
     asignatura_plan_id = Column(Integer, ForeignKey("asignatura_plan.id"), nullable=False)
     periodo_id = Column(Integer, ForeignKey("periodo.id"), nullable=False)
@@ -241,6 +286,11 @@ class Seccion(Base, AuditoriaBase):
 
 class PropuestaHorario(Base, AuditoriaBase):
     __tablename__ = "propuesta_horario"
+    __table_args__ = (
+        UniqueConstraint("seccion_id", "numero_version", name="uq_propuesta_version"),
+        CheckConstraint("numero_version > 0", name="ck_propuesta_version"),
+        CheckConstraint("estado IN ('borrador', 'en_revision', 'validado', 'aprobado', 'publicado')", name="ck_propuesta_estado"),
+    )
     id = Column(Integer, primary_key=True, index=True)
     seccion_id = Column(Integer, ForeignKey("seccion.id"), nullable=False)
     numero_version = Column(Integer, default=1, nullable=False)
@@ -256,6 +306,14 @@ class PropuestaHorario(Base, AuditoriaBase):
 
 class Sesion(Base, AuditoriaBase):
     __tablename__ = "sesion"
+    __table_args__ = (
+        CheckConstraint("bloque_inicio BETWEEN 1 AND 14 AND bloque_fin BETWEEN 1 AND 14", name="ck_sesion_bloques"),
+        CheckConstraint("bloque_inicio <= bloque_fin", name="ck_sesion_orden_bloques"),
+        CheckConstraint("hora_inicio < hora_fin", name="ck_sesion_horas"),
+        CheckConstraint("dia IN ('LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO')", name="ck_sesion_dia"),
+        Index("ix_sesion_sala_dia", "sala_id", "dia"),
+        Index("ix_sesion_docente_dia", "docente_id", "dia"),
+    )
     id = Column(Integer, primary_key=True, index=True)
     propuesta_id = Column(Integer, ForeignKey("propuesta_horario.id"), nullable=False)
     tipo = Column(String(50), default="Teoría", nullable=False)  # Teoría, Laboratorio, Taller
@@ -297,9 +355,36 @@ class ValidacionConflicto(Base, AuditoriaBase):
     estado = Column(String(50), default="abierto", nullable=False)  # abierto, en_conciliacion, resuelto, elevado_s3
     responsable = Column(String(100), default="Coordinador S2", nullable=False)
     fecha_deteccion = Column(DateTime, default=datetime.utcnow, nullable=False)
+    # Persistencia para K5: identificador lógico estable, plazo, cierre tras revalidar
+    clave_logica = Column(String(200), nullable=True, index=True)
+    fecha_limite_resolucion = Column(DateTime, nullable=True)
+    fecha_cierre = Column(DateTime, nullable=True)
+    solucion = Column(Text, nullable=True)
 
     propuesta = relationship("PropuestaHorario", back_populates="validaciones")
+    participantes = relationship("ConflictoSesion", back_populates="conflicto", cascade="all, delete-orphan")
     alternativas = relationship("AlternativaConflicto", back_populates="validacion", cascade="all, delete-orphan")
+
+
+class ConflictoSesion(Base):
+    """Tabla puente: sesiones (y por ende secciones) que participan en un conflicto."""
+    __tablename__ = "conflicto_sesion"
+    conflicto_id = Column(Integer, ForeignKey("validacion_conflicto.id"), primary_key=True)
+    sesion_id = Column(Integer, ForeignKey("sesion.id"), primary_key=True)
+    seccion_id = Column(Integer, ForeignKey("seccion.id"), nullable=False, index=True)
+
+    conflicto = relationship("ValidacionConflicto", back_populates="participantes")
+
+
+class CombinacionCurricular(Base, AuditoriaBase):
+    """Conjunto de asignaturas que un perfil de avance (ej. avance mixto 8º/10º) debe cursar
+    simultáneamente. Si dos de ellas coinciden en horario se detecta H06 aunque sean de niveles distintos."""
+    __tablename__ = "combinacion_curricular"
+    id = Column(Integer, primary_key=True, index=True)
+    nombre = Column(String(200), nullable=False)
+    codigos = Column(String(200), nullable=False)  # códigos separados por coma
+    periodo_id = Column(Integer, ForeignKey("periodo.id"), nullable=False)
+    vigente = Column(Boolean, default=True, nullable=False)
 
 
 class AlternativaConflicto(Base, AuditoriaBase):
@@ -333,6 +418,10 @@ class ProgramacionPeriodo(Base, AuditoriaBase):
     Agrupa la versión publicada de cada sección del período bajo un único número de versión.
     """
     __tablename__ = "programacion_periodo"
+    __table_args__ = (
+        UniqueConstraint("periodo_id", "numero_version", name="uq_programacion_version"),
+        Index("uq_periodo_vigente", "periodo_id", unique=True, sqlite_where=text("vigente = 1")),
+    )
     id = Column(Integer, primary_key=True, index=True)
     periodo_id = Column(Integer, ForeignKey("periodo.id"), nullable=False, index=True)
     numero_version = Column(Integer, nullable=False)
@@ -348,6 +437,9 @@ class ProgramacionPeriodo(Base, AuditoriaBase):
 
 class PublicacionVersion(Base, AuditoriaBase):
     __tablename__ = "publicacion_version"
+    __table_args__ = (
+        UniqueConstraint("programacion_id", "propuesta_id", name="uq_publicacion_propuesta"),
+    )
     id = Column(Integer, primary_key=True, index=True)
     propuesta_id = Column(Integer, ForeignKey("propuesta_horario.id"), nullable=False)
     programacion_id = Column(Integer, ForeignKey("programacion_periodo.id"), nullable=True)
@@ -371,6 +463,7 @@ class CambioHorario(Base, AuditoriaBase):
     detalle_despues = Column(Text, nullable=False)
     fecha_cambio = Column(DateTime, default=datetime.utcnow, nullable=False)
     es_cambio_bloque = Column(Boolean, default=True, nullable=False)  # Para K7
+    seccion_id = Column(Integer, ForeignKey("seccion.id"), nullable=True, index=True)
 
     publicacion_origen = relationship("PublicacionVersion", foreign_keys=[publicacion_origen_id])
     publicacion_destino = relationship("PublicacionVersion", foreign_keys=[publicacion_destino_id])
@@ -382,15 +475,21 @@ class AlertaAlgedonica(Base, AuditoriaBase):
     id = Column(Integer, primary_key=True, index=True)
     asignatura_plan_id = Column(Integer, ForeignKey("asignatura_plan.id"), nullable=False)
     periodo_id = Column(Integer, ForeignKey("periodo.id"), nullable=False)
-    hito_id = Column(Integer, ForeignKey("hito.id"), nullable=False)
+    hito_id = Column(Integer, ForeignKey("hito.id"), nullable=True)
     motivo = Column(String(300), nullable=False)
-    estado = Column(String(50), default="abierta", nullable=False)  # abierta, elevada, resuelta, cerrada
+    estado = Column(String(50), default="abierta", nullable=False)  # abierta, elevada, recibida, en_gestion, cerrada
     nivel_actual = Column(String(10), default="S2", nullable=False)  # S2 -> S3 -> S5
     # escalamiento_ordinario (S2 -> S3 -> S5, sin saltar instancias) o
     # alerta_directa_s5 (canal algedónico extraordinario: llega directo a S5)
     via = Column(String(30), default="escalamiento_ordinario", nullable=False)
     alternativas_examinadas = Column(Text, nullable=True)
     decision_tomada = Column(Text, nullable=True)
+    clave_logica = Column(String(200), nullable=True, index=True)  # evita alertas abiertas duplicadas
+    regla_disparo = Column(String(200), nullable=True)
+    requerimiento_id = Column(Integer, ForeignKey("requerimiento_docente.id"), nullable=True)
+    fecha_recepcion = Column(DateTime, nullable=True)
+    recibida_por = Column(String(100), nullable=True)
+    motivo_cierre = Column(Text, nullable=True)
     responsable_actual = Column(String(100), default="Coordinador S2", nullable=False)
     fecha_disparo = Column(DateTime, default=datetime.utcnow, nullable=False)
     fecha_cierre = Column(DateTime, nullable=True)
@@ -447,3 +546,14 @@ class ImportacionLote(Base, AuditoriaBase):
     estado = Column(String(50), default="completado", nullable=False)
     resumen_resultado = Column(Text, nullable=True)
     errores_detalle = Column(Text, nullable=True)
+
+
+class AvisoCambio(Base, AuditoriaBase):
+    """Aviso interno de cambio de horario publicado, dirigido a usuarios de consulta."""
+    __tablename__ = "aviso_cambio"
+    id = Column(Integer, primary_key=True, index=True)
+    programacion_id = Column(Integer, ForeignKey("programacion_periodo.id"), nullable=False)
+    seccion_id = Column(Integer, ForeignKey("seccion.id"), nullable=False)
+    destino = Column(String(50), default="usuarios_consulta", nullable=False)
+    mensaje = Column(Text, nullable=False)
+    fecha = Column(DateTime, default=datetime.utcnow, nullable=False)

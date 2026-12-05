@@ -16,16 +16,18 @@ from app.db.models import (
     RequerimientoDocente, RespuestaDocente, Seccion, PropuestaHorario,
     Sesion, ReglaProgramacion, ValidacionConflicto, AlternativaConflicto,
     DecisionHorario, PublicacionVersion, CambioHorario, AlertaAlgedonica,
-    RevisionS3Star, Bitacora, ProgramacionPeriodo
+    RevisionS3Star, Bitacora, ProgramacionPeriodo, Usuario, AvisoCambio, ConflictoSesion
 )
 from app.rules.engine import MotorReglasHorarias, SesionEvaluacion
+from app.auth import rol_actual, emitir_token, verificar_contrasena, sesion_actual, modo_demo
+from app import servicios
 
 router = APIRouter(prefix="/api")
 
 
 # --- Autorización por rol (Informe 3, Tabla 16) ---
-# El prototipo no tiene inicio de sesión: el rol activo viaja en la cabecera X-Rol y el
-# servidor lo verifica en cada operación de escritura (no basta con ocultar botones).
+# El rol efectivo lo determina app.auth.rol_actual: con sesión autenticada se toma del token;
+# en modo demostración, del selector (cabecera X-Rol). El servidor verifica cada escritura.
 PERMISOS_POR_ACCION: Dict[str, List[str]] = {
     "emitir_solicitud": ["director_escuela"],
     "responder_solicitud": ["unidad_prestadora"],
@@ -37,6 +39,8 @@ PERMISOS_POR_ACCION: Dict[str, List[str]] = {
     "publicar_programacion": ["autoridad_s3"],
     "escalar_alerta": ["coordinador_s2", "autoridad_s3"],
     "alerta_directa_s5": ["director_escuela", "unidad_prestadora", "coordinador_s2", "autoridad_s3"],
+    "recibir_cerrar_alerta": ["politica_s5"],
+    "leer_bitacora": ["autoridad_s3", "auditor_s3_star", "politica_s5"],
 }
 
 ETIQUETA_ROL = {
@@ -44,6 +48,7 @@ ETIQUETA_ROL = {
     "unidad_prestadora": "Jefe Depto. Prestador",
     "coordinador_s2": "Coordinador Horario (S2)",
     "autoridad_s3": "Autoridad Facultativa (S3)",
+    "politica_s5": "Consejo de Facultad (S5)",
     "auditor_s3_star": "Auditor de Calidad (S3*)",
     "usuario_consulta": "Estudiante / Consulta",
 }
@@ -63,16 +68,43 @@ def verificar_permiso(accion: str, rol: Optional[str]) -> str:
 
 
 def requiere(accion: str):
-    """Dependencia FastAPI que exige que el rol de la cabecera X-Rol pueda ejecutar la acción."""
-    def _dep(x_rol: Optional[str] = Header(default=None, alias="X-Rol")) -> str:
-        return verificar_permiso(accion, x_rol)
+    """Dependencia FastAPI que exige que el rol efectivo de la petición pueda ejecutar la acción."""
+    def _dep(rol: Optional[str] = Depends(rol_actual)) -> str:
+        return verificar_permiso(accion, rol)
     return _dep
 
 
 @router.get("/permisos")
 def get_permisos():
     """Matriz de permisos vigente por acción (para documentación y pruebas de rol)."""
-    return {"acciones": PERMISOS_POR_ACCION, "roles": ETIQUETA_ROL}
+    return {"acciones": PERMISOS_POR_ACCION, "roles": ETIQUETA_ROL, "modo_demo": modo_demo()}
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+@router.post("/auth/login")
+def login(req: LoginRequest, db: Session = Depends(get_db)):
+    """Acceso autenticado de prueba con cuentas ficticias (ver credenciales de demostración)."""
+    u = db.query(Usuario).filter_by(username=req.username, activo=True).first()
+    if not u or not verificar_contrasena(req.password, u.password_hash):
+        db.add(Bitacora(actor=req.username[:100], rol="desconocido", accion="LOGIN_FALLIDO", entidad="Usuario",
+                        motivo="Usuario o contraseña incorrectos"))
+        db.commit()
+        raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos.")
+    db.add(Bitacora(actor=u.alias_ficticio, rol=u.rol, accion="LOGIN", entidad="Usuario", entidad_id=u.id,
+                    motivo="Inicio de sesión de prueba"))
+    db.commit()
+    return {"token": emitir_token(u.username, u.rol, u.alias_ficticio), "username": u.username,
+            "rol": u.rol, "alias": u.alias_ficticio}
+
+
+@router.get("/auth/yo")
+def quien_soy(sesion: Optional[dict] = Depends(sesion_actual), rol: Optional[str] = Depends(rol_actual)):
+    return {"autenticado": sesion is not None, "username": sesion["sub"] if sesion else None,
+            "alias": sesion["alias"] if sesion else None, "rol": rol, "modo_demo": modo_demo()}
 
 
 # --- Pydantic Schemas ---
@@ -142,6 +174,11 @@ def get_escuelas(db: Session = Depends(get_db)):
     return db.query(Escuela).all()
 
 
+@router.get("/periodos")
+def get_periodos(db: Session = Depends(get_db)):
+    return [{"id": p.id, "etiqueta": p.etiqueta} for p in db.query(Periodo).order_by(Periodo.id).all()]
+
+
 @router.get("/prestadores")
 def get_prestadores(db: Session = Depends(get_db)):
     """Unidades prestadoras de docencia (Departamentos)."""
@@ -172,6 +209,14 @@ def get_asignaturas(
             "creditos": a.creditos,
             "obligatoria": a.obligatoria,
             "modalidad": a.modalidad,
+            "regimen": a.regimen,
+            "periodicidad": a.periodicidad,
+            "requisito_original": a.requisito_original,
+            "requisito_nivel": a.requisito_nivel,
+            "prerrequisitos": [pr.codigo for pr in a.prerrequisitos],
+            "fuente": a.fuente,
+            "obligatoria_origen": a.obligatoria_origen,
+            "prestador_origen": a.prestador_origen,
             "unidad_prestadora_id": a.unidad_prestadora_id,
             "prestador_nombre": a.unidad_prestadora.nombre if a.unidad_prestadora else "Por definir",
             "estado_solicitud": req.estado if req else "Sin solicitud emitida",
@@ -291,6 +336,8 @@ def responder_solicitud(resp_in: RespuestaCreate, db: Session = Depends(get_db),
         db.add(prop)
         db.commit()
 
+    # Revalidar el canal algedónico: una respuesta válida cierra automáticamente la alerta asociada
+    servicios.evaluar_alertas(db)
     return {"status": "ok", "revision": resp.revision, "factibilidad": resp.factibilidad}
 
 
@@ -382,71 +429,28 @@ def get_grilla_sesiones(
 
 @router.get("/grilla/conflictos")
 def get_conflictos(db: Session = Depends(get_db)):
-    """RF05 / S2: Ejecuta el motor H01–H08 sobre la versión activa de cada sección."""
-    # Obtener la última versión de propuesta para cada sección
-    secciones = db.query(Seccion).all()
-    eval_list: List[SesionEvaluacion] = []
-
-    for sec in secciones:
-        ultima_prop = (
-            db.query(PropuestaHorario)
-            .filter_by(seccion_id=sec.id)
-            .order_by(PropuestaHorario.numero_version.desc())
-            .first()
-        )
-        if not ultima_prop:
-            continue
-
-        for s in ultima_prop.sesiones:
-            asig = sec.asignatura
-            eval_list.append(SesionEvaluacion(
-                id=s.id,
-                propuesta_id=ultima_prop.id,
-                seccion_id=sec.id,
-                seccion_numero=sec.numero,
-                asignatura_codigo=asig.codigo,
-                asignatura_nombre=asig.nombre,
-                nivel_curricular=asig.nivel,
-                es_obligatoria=asig.obligatoria,
-                tipo_sesion=s.tipo,
-                dia=s.dia,
-                bloque_inicio=s.bloque_inicio,
-                bloque_fin=s.bloque_fin,
-                hora_inicio=s.hora_inicio,
-                hora_fin=s.hora_fin,
-                docente_id=s.docente_id,
-                docente_alias=s.docente.alias if s.docente else None,
-                docente_confirmado=True,
-                sala_id=s.sala_id,
-                sala_codigo=s.sala.codigo if s.sala else None,
-                sala_tipo=s.sala.tipo if s.sala else None,
-                sala_capacidad=s.sala.capacidad if s.sala else 0,
-                cupo_seccion=sec.cupo
-            ))
-
-    motor = MotorReglasHorarias(h06_bloqueante=False)
-    conflictos = motor.validar_sesiones(eval_list)
-
-    # Calcular alternativas sugeridas para cada conflicto
-    salas_db = db.query(Sala).all()
-    salas_dict = [{"id": sa.id, "codigo": sa.codigo, "capacidad": sa.capacidad, "tipo": sa.tipo} for sa in salas_db]
-
+    """RF05 / S2: Ejecuta el motor de reglas sobre la versión más reciente de cada sección.
+    Cada alternativa propuesta se valida contra todas las reglas antes de ofrecerse."""
+    motor, eval_list, conflictos = servicios.evaluar_programacion(db)
+    salas_dict = [{"id": sa.id, "codigo": sa.codigo, "capacidad": sa.capacidad, "tipo": sa.tipo}
+                  for sa in db.query(Sala).all()]
+    por_id = {e.id: e for e in eval_list}
     out = []
     for c in conflictos:
-        # Encontrar la primera sesión del conflicto para buscar alternativas reales
-        ses_target = next((se for se in eval_list if se.asignatura_nombre in c.sesiones_involucradas), None)
+        ses_target = por_id.get(c.sesiones_ids[-1]) if c.sesiones_ids else None
         alts_reales = []
         if ses_target:
             alts_reales = motor.buscar_alternativas_compatibles(
                 ses_target, eval_list, salas_dict, regla_codigo=c.regla_codigo
             )
-
         out.append({
             "regla_codigo": c.regla_codigo,
             "nombre_regla": c.nombre_regla,
             "severidad": c.severidad,
             "recursos_involucrados": c.recursos_involucrados,
             "sesiones_involucradas": c.sesiones_involucradas,
+            "sesiones_ids": c.sesiones_ids,
+            "secciones_ids": sorted({por_id[i].seccion_id for i in c.sesiones_ids if i in por_id}),
             "dia": c.dia,
             "bloque_rango": c.bloque_rango,
             "descripcion": c.descripcion,
@@ -518,6 +522,7 @@ def conciliar_conflicto(req: ConciliarConflictoRequest, db: Session = Depends(ge
     ))
     db.commit()
 
+    servicios.sincronizar_conflictos(db)  # revalida: cierra los conflictos que ya no se detectan
     return {"status": "conciliado", "detalle_antes": antes_txt, "detalle_despues": despues_txt}
 
 
@@ -561,6 +566,13 @@ def generar_asignaturas_nivel(req: GenerarNivelRequest, db: Session = Depends(ge
                 clase_dato="ficticio"
             )
             db.add(req_doc)
+            db.flush()
+            # Generación automática de la demo: se registra la confirmación del prestador (fecha real)
+            db.add(RespuestaDocente(
+                requerimiento_id=req_doc.id, revision=1, factibilidad="confirmado",
+                docente_sugerido_id=docentes[idx % len(docentes)].id,
+                recursos_ofrecidos="Confirmación generada para el escenario de 10º nivel",
+                responsable="Jefe de Departamento", fecha_respuesta=servicios.ahora(), clase_dato="ficticio"))
             db.commit()
 
         # Crear sección
@@ -661,7 +673,7 @@ def _bloqueantes_de_propuesta(prop: PropuestaHorario, db: Session) -> List[Dict[
 
 @router.post("/versiones/avanzar-estado")
 def avanzar_estado_version(req: TransicionEstadoVersion, db: Session = Depends(get_db),
-                           x_rol: Optional[str] = Header(default=None, alias="X-Rol")):
+                           x_rol: Optional[str] = Depends(rol_actual)):
     """RF08 / RF09 / S3: Ciclo de vida de la propuesta de una sección:
     Borrador -> En revisión -> Validado -> Aprobado.
     La publicación oficial NO es por sección: se publica la programación completa del
@@ -697,6 +709,14 @@ def avanzar_estado_version(req: TransicionEstadoVersion, db: Session = Depends(g
                 status_code=400,
                 detail=f"No es posible avanzar a '{req.nuevo_estado}': existen {len(bloqueantes)} conflicto(s) bloqueante(s) abiertos (ej. {bloqueantes[0]['regla_codigo']}: {bloqueantes[0]['nombre_regla']})."
             )
+
+    if req.nuevo_estado == "aprobado":
+        if not (req.fundamento and req.fundamento.strip()):
+            raise HTTPException(status_code=400, detail="La aprobación requiere un fundamento (motivo de la autorización).")
+        db.add(DecisionHorario(
+            propuesta_id=prop.id, tipo="aprobacion_formal", autoridad_alias=req.autorizado_por,
+            rol_autoridad=x_rol or "autoridad_s3", fundamento=req.fundamento.strip(),
+            clase_dato="operativo_validado"))
 
     prop.estado = req.nuevo_estado
 
@@ -762,7 +782,8 @@ def get_programacion_periodo(periodo_id: int = 1, db: Session = Depends(get_db))
         .order_by(ProgramacionPeriodo.numero_version.desc()).all()
     )
     ultimas = _ultima_propuesta_por_seccion(periodo_id, db)
-    pendientes = [p for p in ultimas if p.estado != "aprobado"]
+    pendientes = [p for p in ultimas if p.estado not in ("aprobado", "publicado")]
+    nuevas = [p for p in ultimas if p.estado == "aprobado"]
     bloqueantes = [c for c in get_conflictos(db) if c["severidad"] == "bloqueante"]
     return {
         "periodo": periodo.etiqueta,
@@ -770,11 +791,12 @@ def get_programacion_periodo(periodo_id: int = 1, db: Session = Depends(get_db))
         "historial": [_resumen_programacion(h) for h in historial],
         "secciones_totales": len(ultimas),
         "secciones_aprobadas": len(ultimas) - len(pendientes),
+        "versiones_nuevas_aprobadas": len(nuevas),
         "secciones_pendientes": [
             f"{p.seccion.asignatura.nombre} (v{p.numero_version}: {p.estado})" for p in pendientes
         ],
         "bloqueantes_abiertos": len(bloqueantes),
-        "puede_publicar": len(ultimas) > 0 and not pendientes and not bloqueantes,
+        "puede_publicar": len(ultimas) > 0 and bool(nuevas) and not pendientes and not bloqueantes,
     }
 
 
@@ -782,12 +804,16 @@ def publicar_programacion_periodo(req: PublicarProgramacionRequest, db: Session)
     ultimas = _ultima_propuesta_por_seccion(req.periodo_id, db)
     if not ultimas:
         raise HTTPException(status_code=400, detail="El período no tiene secciones programadas.")
-    pendientes = [p for p in ultimas if p.estado != "aprobado"]
+    pendientes = [p for p in ultimas if p.estado not in ("aprobado", "publicado")]
     if pendientes:
         raise HTTPException(
             status_code=400,
             detail=f"No se puede publicar: {len(pendientes)} sección(es) sin aprobar (ej. {pendientes[0].seccion.asignatura.nombre}, estado '{pendientes[0].estado}')."
         )
+    if not any(p.estado == "aprobado" for p in ultimas):
+        raise HTTPException(status_code=400,
+                            detail="No hay versiones nuevas aprobadas: la programación vigente ya incluye todas las secciones.")
+    # Revalidación dentro de la transacción de publicación (aunque las secciones se hayan aprobado antes)
     bloqueantes = [c for c in get_conflictos(db) if c["severidad"] == "bloqueante"]
     if bloqueantes:
         raise HTTPException(
@@ -811,17 +837,42 @@ def publicar_programacion_periodo(req: PublicarProgramacionRequest, db: Session)
         publicada_por=req.autorizado_por,
         fundamento=req.fundamento or "Publicación de la programación horaria del período",
         total_secciones=len(ultimas),
+        fecha_publicacion=servicios.ahora(),
         clase_dato="operativo_validado",
     )
     db.add(prog)
     db.flush()
-    fecha = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    fecha = prog.fecha_publicacion.strftime("%Y-%m-%d")
+    previas = {pub.propuesta.seccion_id: pub for pub in (anterior.publicaciones if anterior else [])}
+    avisos = 0
     for p in ultimas:
         p.estado = "publicado"
-        db.add(PublicacionVersion(
+        nueva = PublicacionVersion(
             propuesta_id=p.id, programacion_id=prog.id, fecha_corte=fecha, vigente=True,
             publicada_por=req.autorizado_por, clase_dato="operativo_validado"
-        ))
+        )
+        db.add(nueva)
+        db.flush()
+        previa = previas.get(p.seccion_id)
+        if previa and previa.propuesta_id != p.id:
+            comp = servicios.comparar_propuestas(previa.propuesta, p)
+            if not comp["diferencias"]:
+                continue
+            motivo = (db.query(Bitacora).filter(Bitacora.accion == "CONCILIACION_S2")
+                      .order_by(Bitacora.id.desc()).first())
+            resumen = "; ".join(f"{d['campo']}: {d['antes']} → {d['despues']}" for d in comp["diferencias"])
+            db.add(CambioHorario(
+                publicacion_origen_id=previa.id, publicacion_destino_id=nueva.id, seccion_id=p.seccion_id,
+                causa=(motivo.motivo if motivo else "Cambio aprobado")[:200], autorizado_por=req.autorizado_por,
+                detalle_antes=str(comp["antes"]), detalle_despues=str(comp["despues"]),
+                fecha_cambio=prog.fecha_publicacion, es_cambio_bloque=comp["cambio_bloque"],
+                clase_dato="operativo_validado"))
+            db.add(AvisoCambio(
+                programacion_id=prog.id, seccion_id=p.seccion_id, destino="usuarios_consulta",
+                mensaje=(f"Cambio en {p.seccion.asignatura.codigo} {p.seccion.asignatura.nombre} "
+                         f"(Sec. {p.seccion.numero}), programación v{numero}: {resumen}."),
+                fecha=prog.fecha_publicacion, clase_dato="operativo_validado"))
+            avisos += 1
     db.add(Bitacora(
         actor=req.autorizado_por,
         rol="autoridad_s3",
@@ -829,7 +880,7 @@ def publicar_programacion_periodo(req: PublicarProgramacionRequest, db: Session)
         entidad="ProgramacionPeriodo",
         entidad_id=prog.id,
         detalle_antes=f"Programación vigente anterior: v{anterior.numero_version}" if anterior else "Sin programación vigente",
-        detalle_despues=f"Programación v{numero} vigente con {len(ultimas)} secciones",
+        detalle_despues=f"Programación v{numero} vigente con {len(ultimas)} secciones; {avisos} aviso(s) de cambio",
         motivo=prog.fundamento,
     ))
     db.commit()
@@ -844,193 +895,244 @@ def post_publicar_programacion(req: PublicarProgramacionRequest, db: Session = D
     return publicar_programacion_periodo(req, db)
 
 
+ENCUESTA = {
+    "fuente": "Encuesta exploratoria estudiantil ICI ULS, octubre 2026 (muestra voluntaria no probabilística, n = 29)",
+    "nota": "Antecedente real del diagnóstico: mide experiencia percibida, no es tasa institucional. No se filtra por período.",
+    "indicadores": [
+        {"id": "K1", "nombre": "Choques horarios percibidos", "numerador": 18, "denominador": 29, "valor": 62.07},
+        {"id": "K2", "nombre": "Cambios horarios percibidos", "numerador": 16, "denominador": 29, "valor": 55.17},
+        {"id": "C1", "nombre": "Dificultades de cupos percibidas", "numerador": 19, "denominador": 29, "valor": 65.52},
+    ],
+}
+
+UMBRALES = {
+    "K3": {"frecuencia": "Cada validación", "umbral": "0 % al publicar", "actuacion": "S2 corrige; S3 no publica con bloqueos."},
+    "K4": {"frecuencia": "Semanal / corte de plazo", "umbral": "100 %", "actuacion": "Escuela y prestador revisan vencidos."},
+    "K5": {"frecuencia": "Diario / fecha límite", "umbral": "100 %", "actuacion": "S2 concilia; S3 trata excepción."},
+    "K6": {"frecuencia": "Por hito", "umbral": "100 % exigible", "actuacion": "S3 verifica publicación o excepción."},
+    "K7": {"frecuencia": "Por corte", "umbral": "Revisar todo cambio (sin umbral institucional)", "actuacion": "Escuela revisa aviso; S3* audita."},
+}
+
+
+def _parse_corte(corte: Optional[str]) -> datetime:
+    if not corte:
+        return servicios.ahora()
+    try:
+        return servicios.F.fin_del_dia(corte) if len(corte) == 10 else datetime.fromisoformat(corte)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Fecha de corte inválida (use AAAA-MM-DD).")
+
+
 @router.get("/kpi")
-def get_kpis(db: Session = Depends(get_db)):
-    """RF11 / S4: Retorna los 7 KPIs del informe.
-    K1 y K2 confinados en 'Antecedentes del diagnóstico'.
-    K3 a K7 calculados en tiempo real con numerador/denominador o 'No calculable'.
-    """
-    # 1. K1 y K2 (Diagnóstico exploratorio n=29)
-    antecedentes_diagnostico = {
-        "K1_choques_percibidos": {
-            "codigo": "K1",
-            "nombre": "Choques horarios percibidos",
-            "valor": 62.1,
-            "unidad": "%",
-            "numerador": 18,
-            "denominador": 29,
-            "fuente": "Encuesta exploratoria estudiantil ULS (muestra voluntaria no probabilística, n=29)",
-            "nota": "Mide experiencia subjetiva previa; no constituye tasa de falla institucional."
-        },
-        "K2_cambios_percibidos": {
-            "codigo": "K2",
-            "nombre": "Cambios horarios percibidos",
-            "valor": 55.2,
-            "unidad": "%",
-            "numerador": 16,
-            "denominador": 29,
-            "fuente": "Encuesta exploratoria estudiantil ULS (n=29)",
-            "nota": "Mide percepción de cambios sobre horarios comunicados."
-        }
-    }
-
-    # 2. K3: Propuestas con conflicto duro abierto
-    # Denominador: secciones con propuesta (se evalúa su versión más reciente, no el historial)
-    props_totales = db.query(func.count(func.distinct(PropuestaHorario.seccion_id))).scalar() or 0
-    conflictos = get_conflictos(db)
-    bloqueantes_count = len([c for c in conflictos if c["severidad"] == "bloqueante"])
-    k3_valor = round((bloqueantes_count / props_totales * 100), 1) if props_totales > 0 else "No calculable"
-
-    # 3. K4: Requerimientos respondidos a plazo
-    reqs_vencidos = db.query(RequerimientoDocente).all()
-    den_k4 = len(reqs_vencidos)
-    num_k4 = len([r for r in reqs_vencidos if r.estado in ["respondido", "cerrado"]])
-    k4_valor = round((num_k4 / den_k4 * 100), 1) if den_k4 > 0 else "No calculable"
-
-    # 4. K5: Conflictos cerrados oportunamente
-    # Tomamos los conciliados en bitácora vs totales
-    bitacora_concil = db.query(Bitacora).filter_by(accion="CONCILIACION_S2").count()
-    total_conf = bloqueantes_count + bitacora_concil
-    k5_valor = round((bitacora_concil / total_conf * 100), 1) if total_conf > 0 else "No calculable"
-
-    # 5. K6: Horarios publicados oportunamente
-    pubs_vigentes = db.query(PublicacionVersion).filter_by(vigente=True).count()
-    k6_valor = round((pubs_vigentes / props_totales * 100), 1) if props_totales > 0 else "No calculable"
-
-    # 6. K7: Estabilidad de horarios publicados (secciones sin cambios de bloque posteriores)
-    cambios_posteriores = db.query(CambioHorario).filter_by(es_cambio_bloque=True).count()
-    secciones_estables = max(0, pubs_vigentes - cambios_posteriores)
-    k7_valor = round((secciones_estables / pubs_vigentes * 100), 1) if pubs_vigentes > 0 else "No calculable"
-
-    kpis_operativos = {
-        "K3": {
-            "nombre": "Propuestas con conflicto duro abierto",
-            "valor": k3_valor,
-            "unidad": "%",
-            "numerador": bloqueantes_count,
-            "denominador": props_totales,
-            "interpretacion": "Proporción de propuestas horarias evaluadas que presentan choques bloqueantes H01/H02/H03/H05."
-        },
-        "K4": {
-            "nombre": "Requerimientos docentes respondidos a plazo",
-            "valor": k4_valor,
-            "unidad": "%",
-            "numerador": num_k4,
-            "denominador": den_k4,
-            "interpretacion": "Porcentaje de solicitudes a departamentos con respuesta de factibilidad antes del hito."
-        },
-        "K5": {
-            "nombre": "Conflictos cerrados oportunamente",
-            "valor": k5_valor,
-            "unidad": "%",
-            "numerador": bitacora_concil,
-            "denominador": total_conf,
-            "interpretacion": "Efectividad del canal S2 en conciliar colisiones antes del escalamiento a S3."
-        },
-        "K6": {
-            "nombre": "Horarios publicados oportunamente",
-            "valor": k6_valor,
-            "unidad": "%",
-            "numerador": pubs_vigentes,
-            "denominador": props_totales,
-            "interpretacion": "Cumplimiento de publicación de versiones oficiales vigentes."
-        },
-        "K7": {
-            "nombre": "Estabilidad de horarios publicados",
-            "valor": k7_valor,
-            "unidad": "%",
-            "numerador": secciones_estables,
-            "denominador": pubs_vigentes,
-            "interpretacion": "Porcentaje de secciones que no sufrieron cambios de bloque tras ser publicadas."
-        }
-    }
-
+def get_kpis(escuela_id: Optional[int] = None, periodo_id: Optional[int] = None, corte: Optional[str] = None,
+             db: Session = Depends(get_db)):
+    """RF11 / S4: Indicadores K3–K7 calculados desde los registros (fórmula v2), filtrados por
+    escuela S1, período y fecha de corte. Denominador 0 => N/C con motivo (nunca 0 % artificial)."""
+    if escuela_id and not db.query(Escuela).filter_by(id=escuela_id).first():
+        raise HTTPException(status_code=404, detail="Escuela no encontrada")
+    corte_dt = _parse_corte(corte)
+    resultados = servicios.calcular_kpis(db, escuela_id, periodo_id, corte_dt)
+    clase = "sintetico"
+    kpis = []
+    for r in resultados:
+        kpis.append({
+            "id": r.id, "nombre": r.nombre, "formula": r.formula, "numerador": r.numerador,
+            "denominador": r.denominador, "valor": r.valor, "meta": r.meta, "sentido": r.sentido,
+            "estado": r.estado, "motivo_nc": r.motivo_nc, "detalle": r.detalle, "clase_dato": clase,
+            "corte": corte_dt.strftime("%Y-%m-%d %H:%M UTC"), "version_formula": servicios.F.VERSION_FORMULA,
+            **UMBRALES[r.id],
+        })
     return {
-        "antecedentes_diagnostico": antecedentes_diagnostico,
-        "kpis_operativos": kpis_operativos,
-        "fecha_corte": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        "filtros": {"escuela_id": escuela_id, "periodo_id": periodo_id, "corte": corte_dt.strftime("%Y-%m-%d %H:%M UTC")},
+        "diagnostico": ENCUESTA,
+        "kpis": kpis,
+        "complementarios": [
+            {"id": "C2", "nombre": "Ocupación de cupos al corte", "estado": "nc",
+             "motivo_nc": "Requiere inscritos y cupo al corte de una fuente autorizada (indicador futuro)."},
+            {"id": "C3", "nombre": "Solicitudes estudiantiles resueltas a plazo", "estado": "nc",
+             "motivo_nc": "Requiere el módulo de solicitudes estudiantiles (RF16, pendiente)."},
+            {"id": "C4", "nombre": "Actas habilitantes cerradas", "estado": "nc",
+             "motivo_nc": "Integración futura fuera del alcance transaccional actual."},
+        ],
+        "aviso": "Umbrales del piloto derivados de integridad o cumplimiento de plazos; no son metas oficiales ULS.",
     }
+
+
+# --- Canal algedónico (RF13) ---
+
+def _alerta_dict(a: AlertaAlgedonica) -> Dict[str, Any]:
+    return {
+        "activo": a.estado != "cerrada", "id": a.id, "asignatura_nombre": a.asignatura.nombre,
+        "asignatura_codigo": a.asignatura.codigo, "nivel": a.asignatura.nivel, "periodo": a.periodo.etiqueta,
+        "motivo": a.motivo, "regla_disparo": a.regla_disparo, "nivel_actual": a.nivel_actual, "via": a.via,
+        "responsable": a.responsable_actual, "estado": a.estado,
+        "alternativas_examinadas": a.alternativas_examinadas, "decision_tomada": a.decision_tomada,
+        "fecha_disparo": a.fecha_disparo.strftime("%Y-%m-%d %H:%M"),
+        "fecha_recepcion": a.fecha_recepcion.strftime("%Y-%m-%d %H:%M") if a.fecha_recepcion else None,
+        "recibida_por": a.recibida_por,
+        "fecha_cierre": a.fecha_cierre.strftime("%Y-%m-%d %H:%M") if a.fecha_cierre else None,
+        "motivo_cierre": a.motivo_cierre,
+    }
+
+
+def _alerta_abierta(db: Session, alerta_id: Optional[int]) -> AlertaAlgedonica:
+    servicios.evaluar_alertas(db)
+    q = db.query(AlertaAlgedonica).filter(AlertaAlgedonica.estado != "cerrada")
+    alerta = q.filter(AlertaAlgedonica.id == alerta_id).first() if alerta_id else q.order_by(AlertaAlgedonica.id).first()
+    if not alerta:
+        raise HTTPException(status_code=404, detail="No hay alertas algedónicas abiertas")
+    return alerta
 
 
 @router.get("/algedonico")
 def get_algedonico(db: Session = Depends(get_db)):
-    """RF13 / S5: Estado del Canal Algedónico."""
-    alerta = db.query(AlertaAlgedonica).filter(AlertaAlgedonica.estado != "cerrada").first()
-    if not alerta:
-        return {"activo": False, "mensaje": "Canal Algedónico en reposo (Cero alertas críticas activas)"}
+    """RF13 / S5: evalúa la regla automática y devuelve el estado del canal (primera alerta abierta)."""
+    servicios.evaluar_alertas(db)
+    abiertas = db.query(AlertaAlgedonica).filter(AlertaAlgedonica.estado != "cerrada").order_by(AlertaAlgedonica.id).all()
+    if not abiertas:
+        return {"activo": False, "abiertas": 0, "mensaje": "Canal algedónico en reposo: no hay alertas abiertas."}
+    return {**_alerta_dict(abiertas[0]), "abiertas": len(abiertas)}
 
-    return {
-        "activo": True,
-        "id": alerta.id,
-        "asignatura_nombre": alerta.asignatura.nombre,
-        "nivel": alerta.asignatura.nivel,
-        "motivo": alerta.motivo,
-        "nivel_actual": alerta.nivel_actual,
-        "via": alerta.via,
-        "responsable": alerta.responsable_actual,
-        "estado": alerta.estado,
-        "alternativas_examinadas": alerta.alternativas_examinadas,
-        "fecha_disparo": alerta.fecha_disparo.strftime("%Y-%m-%d %H:%M")
-    }
+
+@router.get("/algedonico/expedientes")
+def get_expedientes(db: Session = Depends(get_db)):
+    servicios.evaluar_alertas(db)
+    return [_alerta_dict(a) for a in db.query(AlertaAlgedonica).order_by(AlertaAlgedonica.id.desc()).all()]
+
+
+class AccionAlertaRequest(BaseModel):
+    alerta_id: Optional[int] = None
+    motivo: Optional[str] = None
+    decision: Optional[str] = None
 
 
 @router.post("/algedonico/escalar")
-def escalar_algedonico(db: Session = Depends(get_db),
-                       x_rol: Optional[str] = Header(default=None, alias="X-Rol")):
-    """ESCALAMIENTO ORDINARIO: sube la incidencia un nivel por vez, S2 -> S3 -> S5,
-    sin omitir instancias. Es distinto de la alerta algedónica extraordinaria (/algedonico/directo-s5)."""
+def escalar_algedonico(req: Optional[AccionAlertaRequest] = None, db: Session = Depends(get_db),
+                       x_rol: Optional[str] = Depends(rol_actual)):
+    """ESCALAMIENTO ORDINARIO: sube la incidencia un nivel por vez, S2 -> S3 -> S5, sin omitir instancias.
+    Escalar no equivale a resolver. Es distinto de la alerta extraordinaria (/algedonico/directo-s5)."""
     verificar_permiso("escalar_alerta", x_rol)
-    alerta = db.query(AlertaAlgedonica).filter(AlertaAlgedonica.estado != "cerrada").first()
-    if not alerta:
-        raise HTTPException(status_code=404, detail="No hay alertas algedónicas activas")
-
+    alerta = _alerta_abierta(db, req.alerta_id if req else None)
     nivel_previo = alerta.nivel_actual
     if alerta.nivel_actual == "S2":
-        alerta.nivel_actual = "S3"
-        alerta.responsable_actual = "Decanato / Autoridad S3"
-        alerta.estado = "elevada"
+        alerta.nivel_actual, alerta.responsable_actual, alerta.estado = "S3", "Decanato / Autoridad S3", "elevada"
     elif alerta.nivel_actual == "S3":
-        alerta.nivel_actual = "S5"
-        alerta.responsable_actual = "Consejo de Facultad / Política S5"
-        alerta.estado = "elevada"
-
+        alerta.nivel_actual, alerta.responsable_actual, alerta.estado = "S5", "Consejo de Facultad / Política S5", "elevada"
+    else:
+        raise HTTPException(status_code=400, detail="La alerta ya está en S5.")
     db.add(Bitacora(
         actor=ETIQUETA_ROL.get(x_rol, x_rol), rol=x_rol, accion="ESCALAMIENTO_ORDINARIO",
         entidad="AlertaAlgedonica", entidad_id=alerta.id,
         detalle_antes=f"Nivel {nivel_previo}", detalle_despues=f"Nivel {alerta.nivel_actual}",
-        motivo="Escalamiento ordinario por persistencia de la inviabilidad operativa",
+        motivo=(req.motivo if req and req.motivo else "Persiste la inviabilidad operativa"),
     ))
     db.commit()
     return {"status": "escalado", "via": alerta.via, "nuevo_nivel": alerta.nivel_actual, "responsable": alerta.responsable_actual}
 
 
-class AlertaDirectaRequest(BaseModel):
-    motivo: str = "Riesgo crítico para la continuidad formativa que no admite esperar el escalamiento ordinario."
-
-
 @router.post("/algedonico/directo-s5")
-def alerta_directa_s5(req: AlertaDirectaRequest, db: Session = Depends(get_db),
-                      x_rol: Optional[str] = Header(default=None, alias="X-Rol")):
-    """CANAL ALGEDÓNICO EXTRAORDINARIO: la señal de dolor salta las instancias intermedias y
-    llega directamente a S5 (Política / Consejo de Facultad). Queda registrada aparte del
-    escalamiento ordinario para que S5 sepa que S2 y S3 no fueron recorridos."""
+def alerta_directa_s5(req: Optional[AccionAlertaRequest] = None, db: Session = Depends(get_db),
+                      x_rol: Optional[str] = Depends(rol_actual)):
+    """CANAL EXTRAORDINARIO: la señal salta las instancias intermedias y llega directamente a S5."""
     verificar_permiso("alerta_directa_s5", x_rol)
-    alerta = db.query(AlertaAlgedonica).filter(AlertaAlgedonica.estado != "cerrada").first()
-    if not alerta:
-        raise HTTPException(status_code=404, detail="No hay alertas algedónicas activas")
+    alerta = _alerta_abierta(db, req.alerta_id if req else None)
     nivel_previo = alerta.nivel_actual
-    alerta.nivel_actual = "S5"
-    alerta.via = "alerta_directa_s5"
-    alerta.estado = "alerta_directa_s5"
+    alerta.nivel_actual, alerta.via, alerta.estado = "S5", "alerta_directa_s5", "elevada"
     alerta.responsable_actual = "Consejo de Facultad / Política S5"
     db.add(Bitacora(
         actor=ETIQUETA_ROL.get(x_rol, x_rol), rol=x_rol, accion="ALERTA_ALGEDONICA_DIRECTA_S5",
         entidad="AlertaAlgedonica", entidad_id=alerta.id,
         detalle_antes=f"Nivel {nivel_previo}", detalle_despues="Nivel S5 (vía directa extraordinaria)",
-        motivo=req.motivo,
+        motivo=(req.motivo if req and req.motivo else "Riesgo crítico que no admite esperar el escalamiento ordinario."),
     ))
     db.commit()
     return {"status": "alerta_directa", "via": alerta.via, "nuevo_nivel": "S5", "responsable": alerta.responsable_actual}
+
+
+@router.post("/algedonico/recibir")
+def recibir_alerta(req: Optional[AccionAlertaRequest] = None, db: Session = Depends(get_db),
+                   x_rol: Optional[str] = Depends(rol_actual)):
+    """S5 acusa recibo de una alerta que llegó a su nivel (por cualquiera de las dos vías)."""
+    verificar_permiso("recibir_cerrar_alerta", x_rol)
+    alerta = _alerta_abierta(db, req.alerta_id if req else None)
+    if alerta.nivel_actual != "S5":
+        raise HTTPException(status_code=400, detail="S5 solo recibe alertas que llegaron a su nivel.")
+    alerta.estado, alerta.fecha_recepcion = "en_gestion", servicios.ahora()
+    alerta.recibida_por = ETIQUETA_ROL[x_rol]
+    db.add(Bitacora(actor=ETIQUETA_ROL[x_rol], rol=x_rol, accion="ALERTA_RECIBIDA_S5", entidad="AlertaAlgedonica",
+                    entidad_id=alerta.id, motivo="Acuse de recibo en S5"))
+    db.commit()
+    return _alerta_dict(alerta)
+
+
+@router.post("/algedonico/cerrar")
+def cerrar_alerta(req: AccionAlertaRequest, db: Session = Depends(get_db),
+                  x_rol: Optional[str] = Depends(rol_actual)):
+    """S5 registra la decisión y cierra el expediente. Requiere haberlo recibido y una decisión fundada."""
+    verificar_permiso("recibir_cerrar_alerta", x_rol)
+    alerta = _alerta_abierta(db, req.alerta_id)
+    if not alerta.fecha_recepcion:
+        raise HTTPException(status_code=400, detail="Primero S5 debe acusar recibo de la alerta.")
+    if not (req.decision and req.decision.strip()):
+        raise HTTPException(status_code=400, detail="El cierre requiere registrar la decisión tomada.")
+    alerta.estado, alerta.fecha_cierre = "cerrada", servicios.ahora()
+    alerta.decision_tomada = req.decision.strip()
+    alerta.motivo_cierre = (req.motivo or "Decisión de S5").strip()
+    db.add(Bitacora(actor=ETIQUETA_ROL[x_rol], rol=x_rol, accion="ALERTA_CERRADA_S5", entidad="AlertaAlgedonica",
+                    entidad_id=alerta.id, detalle_despues=alerta.decision_tomada, motivo=alerta.motivo_cierre))
+    db.commit()
+    return _alerta_dict(alerta)
+
+
+# --- Avisos de cambio y bitácora ---
+
+@router.get("/avisos")
+def get_avisos(db: Session = Depends(get_db)):
+    """Avisos internos de cambios en la programación publicada (destino: usuarios de consulta)."""
+    return [{"id": a.id, "mensaje": a.mensaje, "destino": a.destino, "fecha": a.fecha.strftime("%Y-%m-%d %H:%M")}
+            for a in db.query(AvisoCambio).order_by(AvisoCambio.id.desc()).all()]
+
+
+@router.get("/bitacora")
+def get_bitacora(limite: int = 100, db: Session = Depends(get_db),
+                 _rol: str = Depends(requiere("leer_bitacora"))):
+    """Bitácora append-only (actor, rol, acción, fecha). Lectura para S3, S3* y S5."""
+    return [{"id": b.id, "fecha": b.fecha.strftime("%Y-%m-%d %H:%M"), "actor": b.actor, "rol": b.rol,
+             "accion": b.accion, "entidad": b.entidad, "entidad_id": b.entidad_id, "antes": b.detalle_antes,
+             "despues": b.detalle_despues, "motivo": b.motivo}
+            for b in db.query(Bitacora).order_by(Bitacora.id.desc()).limit(min(limite, 500)).all()]
+
+
+@router.get("/versiones/{propuesta_id}/comparar")
+def comparar_version(propuesta_id: int, db: Session = Depends(get_db)):
+    """RF10: compara una versión con la anterior de la misma sección (día, bloque, docente, sala, cupo),
+    con el motivo del cambio y la autorización registrada."""
+    prop = db.query(PropuestaHorario).filter_by(id=propuesta_id).first()
+    if not prop:
+        raise HTTPException(status_code=404, detail="Propuesta no encontrada")
+    anterior = (db.query(PropuestaHorario)
+                .filter(PropuestaHorario.seccion_id == prop.seccion_id,
+                        PropuestaHorario.numero_version < prop.numero_version)
+                .order_by(PropuestaHorario.numero_version.desc()).first())
+    if not anterior:
+        raise HTTPException(status_code=404, detail="La versión no tiene una versión anterior con la cual compararse.")
+    comp = servicios.comparar_propuestas(anterior, prop)
+    sesiones_ids = [s.id for s in prop.sesiones] + [s.id for s in anterior.sesiones]
+    motivos = (db.query(Bitacora).filter(Bitacora.accion == "CONCILIACION_S2", Bitacora.entidad_id.in_(sesiones_ids))
+               .order_by(Bitacora.id).all())
+    decision = (db.query(DecisionHorario).filter_by(propuesta_id=prop.id)
+                .order_by(DecisionHorario.id.desc()).first())
+    return {
+        "asignatura": f"{prop.seccion.asignatura.codigo} {prop.seccion.asignatura.nombre}",
+        "seccion": prop.seccion.numero,
+        "version_anterior": {"numero": anterior.numero_version, "estado": anterior.estado},
+        "version_nueva": {"numero": prop.numero_version, "estado": prop.estado},
+        **comp,
+        "motivo": [{"fecha": m.fecha.strftime("%Y-%m-%d %H:%M"), "actor": m.actor, "motivo": m.motivo} for m in motivos],
+        "autorizacion": ({"autoridad": decision.autoridad_alias, "rol": decision.rol_autoridad,
+                          "fundamento": decision.fundamento,
+                          "fecha": decision.fecha_decision.strftime("%Y-%m-%d %H:%M")} if decision else None),
+    }
 
 
 @router.post("/demo/ejecutar-caso")
@@ -1085,8 +1187,16 @@ def ejecutar_caso_demostrativo(db: Session = Depends(get_db),
             entidad_id=prop_v2.id, detalle_antes="", detalle_despues=f"Estado: {estado}",
             motivo="Caso demostrativo H02"
         ))
+        if estado == "aprobado":
+            db.add(DecisionHorario(
+                propuesta_id=prop_v2.id, tipo="aprobacion_formal", autoridad_alias="Autoridad Facultativa (S3)",
+                rol_autoridad="autoridad_s3",
+                fundamento="Se aprueba el traslado de Álgebra al martes 08:00: elimina la colisión H02 sin generar nuevos bloqueos.",
+                clase_dato="operativo_validado"
+        ))
         db.commit()
 
+    servicios.sincronizar_conflictos(db)
     return {
         "status": "completado",
         "mensaje": f"Caso demostrativo ejecutado: colisión H02 resuelta con cambio de horario ({antes} -> {despues}). Álgebra v2 quedó '{prop_v2.estado}'. La programación del período se publica en Control de Versiones cuando no quedan bloqueantes.",

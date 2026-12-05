@@ -67,20 +67,10 @@ $env:PYTHONPATH = "."
 .\.venv\Scripts\python.exe -m pytest tests -v
 ```
 
-**Resultado esperado:** 13 pruebas aprobadas (100% éxito):
-- `test_h01_colision_docente` PASSED
-- `test_h02_superposicion_sala` PASSED
-- `test_intervalos_contiguos_sin_solapamiento` (09:30 fin / 09:30 inicio sin falso choque) PASSED
-- `test_h05_capacidad_aula_insuficiente` (Cupos propuestos 35 · Capacidad de sala 30) PASSED
-- `test_h03_incompatibilidad_tipo_sala` PASSED
-- `test_docente_no_confirmado` PASSED
-- `test_h06_cruce_obligatorias_mismo_nivel` PASSED
-- `test_escuelas_incluye_6_con_civil_focal` PASSED
-- `test_catalogo_59_asignaturas_plan_antiguo` PASSED
-- `test_conflictos_detecta_h02_y_h05` PASSED
-- `test_caso_demostrativo_resuelve_h02_y_publica_v2` PASSED
-- `test_generar_nivel_automatico_10_nivel` PASSED
-- `test_kpis_estructura_y_valores` (K1-K2 y K3-K7) PASSED
+**Resultado esperado:** 66 pruebas aprobadas. Incluyen las pruebas de aceptación PT43–PT60 de la especificación técnica (`tests/test_especificacion.py`):
+catálogo 59/59 contra la planilla, integridad de la base de datos, avance mixto 5081/5102 (H06), H05 bloqueante, fórmulas K3–K7 con los
+casos numéricos de la especificación, filtros por escuela/período/corte, disparo automático y cierre de alertas, publicación con aviso de
+cambios y autenticación de prueba. Las pruebas reinician `backend/sigha.db` con la semilla.
 
 ---
 
@@ -96,13 +86,30 @@ En la pantalla **Grilla Semanal y Conflictos (S2)** se incluyen dos botones de a
 
 ---
 
-## 5. Usuarios y Roles de Demostración
+## 5. Acceso: demostración abierta y acceso autenticado de prueba
 
-| Perfil / Rol | Usuario | Rol Técnico | Permisos |
-| :--- | :--- | :--- | :--- |
-| **Director Escuela** | `director_civil` | `director_escuela` | Definir necesidades curriculares y emitir solicitudes S1 |
-| **Prestador Ciencias** | `prestador_ciencias` | `unidad_prestadora` | Confirmar disponibilidad y asignar docentes |
-| **Coordinador S2** | `coordinador_s2` | `coordinador_s2` | Grilla semanal, detección H01-H08 y conciliación |
-| **Autoridad S3** | `autoridad_s3` | `autoridad_s3` | Resolver excepciones y autorizar publicación vigente |
-| **Auditor S3\*** | `auditor_s3_star` | `auditor_s3_star` | Muestreo piloto del 10% de cambios posteriores |
-| **Estudiante** | `estudiante_consulta` | `usuario_consulta` | Simulación de topes sin inscripción formal |
+- **Demostración abierta (por defecto):** se entra sin contraseña y se elige el rol con el selector "Rol activo". Demuestra roles, no identidad.
+- **Acceso autenticado de prueba:** botón **Ingresar** con una de las cuentas ficticias de abajo. Con la sesión iniciada, el servidor toma el
+  rol del token firmado (8 horas de vigencia) e ignora el selector. Con `SIGHA_MODO_DEMO=0` el servidor exige iniciar sesión.
+- En ambos modos el servidor verifica el permiso de cada operación de escritura (403 si el rol no corresponde).
+
+| Perfil / Rol | Usuario | Contraseña de prueba | Rol técnico | Puede escribir |
+| :--- | :--- | :--- | :--- | :--- |
+| Director Escuela (S1) | `director_civil` | `civil2026` | `director_escuela` | Emitir solicitudes; alerta directa a S5 |
+| Prestador Ciencias Básicas | `prestador_ciencias` | `ciencias2026` | `unidad_prestadora` | Responder solicitudes; alerta directa a S5 |
+| Prestador Ing. Industrial | `prestador_industrial` | `ind2026` | `unidad_prestadora` | Responder solicitudes; alerta directa a S5 |
+| Coordinador S2 | `coordinador_s2` | `coord2026` | `coordinador_s2` | Conciliar, generar grilla, enviar a revisión y validar, escalar alertas |
+| Autoridad S3 | `autoridad_s3` | `decanato2026` | `autoridad_s3` | Aprobar (con fundamento), publicar la programación del período, escalar alertas |
+| Consejo de Facultad (S5) | `politica_s5` | `consejo2026` | `politica_s5` | Recibir, decidir y cerrar alertas algedónicas |
+| Auditor S3\* | `auditor_s3_star` | `auditor2026` | `auditor_s3_star` | Solo lectura (incluida la bitácora) |
+| Estudiante | `estudiante_consulta` | `consulta2026` | `usuario_consulta` | Solo consulta |
+
+Son cuentas ficticias de prueba: no contienen datos personales. La clave de firma de los tokens se configura con la variable de entorno
+`SIGHA_JWT_SECRET` (no se guarda en el repositorio).
+
+## 6. Catálogo curricular
+
+El catálogo se carga desde `backend/app/data/catalogo_ici_plan_antiguo.csv`, transcripción de la planilla "Asignaturas Ingeniería Civil Industrial
+ULS" (plan antiguo, 12 niveles, 59 asignaturas) según las tablas de la especificación técnica. Antes de cargar se concilia el lote
+(`backend/app/db/catalogo.py`): duplicados, dominios, prerrequisitos por código (con resolución de ceros iniciales) y por nivel. La unidad
+prestadora y la obligatoriedad no vienen en la planilla y se marcan como simuladas.

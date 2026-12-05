@@ -51,6 +51,7 @@ class ConflictoDetectado:
     descripcion: str
     alternativas_sugeridas: List[AlternativaSugerida] = field(default_factory=list)
     responsable_resolucion: str = "Coordinador S2"
+    sesiones_ids: List[int] = field(default_factory=list)  # participantes (para K3 y la tabla puente)
 
 
 # Reglas cuyo choque es de horario (persona o cohorte): cambiar de sala no las resuelve.
@@ -70,8 +71,14 @@ def _intervalos_se_solapan(dia_a: str, inicio_a: str, fin_a: str,
 
 
 class MotorReglasHorarias:
-    def __init__(self, h06_bloqueante: bool = False):
+    def __init__(self, h06_bloqueante: bool = False, combinaciones: Optional[List[set]] = None):
         self.h06_bloqueante = h06_bloqueante
+        # Combinaciones curriculares de un perfil de avance (ej. {"5081", "5102"}): sus asignaturas
+        # deben poder cursarse juntas aunque sean de niveles distintos.
+        self.combinaciones = [set(c) for c in (combinaciones or [])]
+
+    def _misma_combinacion(self, a: str, b: str) -> bool:
+        return any(a in c and b in c for c in self.combinaciones)
 
     def validar_sesiones(self, sesiones: List[SesionEvaluacion]) -> List[ConflictoDetectado]:
         conflictos: List[ConflictoDetectado] = []
@@ -108,7 +115,8 @@ class MotorReglasHorarias:
                             AlternativaSugerida("cambio_franja", f"Mover {s2.asignatura_nombre} a franja horaria alternativa libre del docente."),
                             AlternativaSugerida("reasignar_docente", f"Asignar otro docente disponible con confirmación del departamento prestador.")
                         ],
-                        responsable_resolucion="Coordinador S2 / Prestador"
+                        responsable_resolucion="Coordinador S2 / Prestador",
+                        sesiones_ids=[s1.id, s2.id]
                     ))
 
                 # H02: Misma sala en dos sesiones simultáneas
@@ -127,28 +135,34 @@ class MotorReglasHorarias:
                             AlternativaSugerida("cambio_sala", f"Reubicar una de las secciones a otra sala compatible disponible."),
                             AlternativaSugerida("cambio_franja", f"Mover {s2.asignatura_nombre} al día siguiente o franja contigua.")
                         ],
-                        responsable_resolucion="Coordinador S2"
+                        responsable_resolucion="Coordinador S2",
+                        sesiones_ids=[s1.id, s2.id]
                     ))
 
                 # H06: Dos obligatorias del mismo nivel curricular que coinciden
-                if (s1.nivel_curricular == s2.nivel_curricular and
-                        s1.es_obligatoria and s2.es_obligatoria and
-                        s1.asignatura_codigo != s2.asignatura_codigo):
+                mismo_nivel = (s1.nivel_curricular == s2.nivel_curricular and
+                               s1.es_obligatoria and s2.es_obligatoria)
+                avance_mixto = self._misma_combinacion(s1.asignatura_codigo, s2.asignatura_codigo)
+                if (mismo_nivel or avance_mixto) and s1.asignatura_codigo != s2.asignatura_codigo:
                     sev = (SeveridadConflicto.BLOQUEANTE.value if self.h06_bloqueante
                            else SeveridadConflicto.CONDICIONADA.value)
                     conflictos.append(ConflictoDetectado(
                         regla_codigo="H06",
                         nombre_regla="Cruce curricular de asignaturas obligatorias de cohorte",
                         severidad=sev,
-                        recursos_involucrados=f"Nivel Curricular: {s1.nivel_curricular}º Semestre",
+                        recursos_involucrados=(f"Nivel Curricular: {s1.nivel_curricular}º Semestre" if mismo_nivel
+                                               else f"Avance mixto {s1.nivel_curricular}º/{s2.nivel_curricular}º nivel"),
                         sesiones_involucradas=f"{s1.asignatura_nombre} vs {s2.asignatura_nombre}",
                         dia=s1.dia,
                         bloque_rango=rango_str,
-                        descripcion=f"Tope entre asignaturas obligatorias de {s1.nivel_curricular}º Nivel: {s1.asignatura_nombre} y {s2.asignatura_nombre}. Impide el avance regular.",
+                        descripcion=(f"Tope entre asignaturas obligatorias de {s1.nivel_curricular}º Nivel: {s1.asignatura_nombre} y {s2.asignatura_nombre}. Impide el avance regular."
+                                     if mismo_nivel else
+                                     f"Tope en una combinación curricular de avance mixto: {s1.asignatura_nombre} ({s1.nivel_curricular}º) y {s2.asignatura_nombre} ({s2.nivel_curricular}º) coinciden en horario. Cambiar de sala no lo resuelve: hay que mover una sesión de bloque."),
                         alternativas_sugeridas=[
                             AlternativaSugerida("cambio_franja", f"Desfasar una de las asignaturas a una franja sin colisiones para {s1.nivel_curricular}º nivel.")
                         ],
-                        responsable_resolucion="Coordinador S2 / Escuela S1"
+                        responsable_resolucion="Coordinador S2 / Escuela S1",
+                        sesiones_ids=[s1.id, s2.id]
                     ))
 
         # 2. Reglas individuales por cada sesión (H03, H04, H05, Validación docente)
@@ -167,7 +181,8 @@ class MotorReglasHorarias:
                     alternativas_sugeridas=[
                         AlternativaSugerida("esperar_confirmacion", "Solicitar confirmación formal de disponibilidad a la unidad prestadora.")
                     ],
-                    responsable_resolucion="Unidad Prestadora / Escuela"
+                    responsable_resolucion="Unidad Prestadora / Escuela",
+                    sesiones_ids=[s.id]
                 ))
 
             # H03: Incompatibilidad de tipo de sala (Laboratorio requerido en aula teórica)
@@ -184,7 +199,8 @@ class MotorReglasHorarias:
                     alternativas_sugeridas=[
                         AlternativaSugerida("cambio_sala", "Asignar un laboratorio especializado de computación, ciencias o métodos con equipamiento apto.")
                     ],
-                    responsable_resolucion="Coordinador S2"
+                    responsable_resolucion="Coordinador S2",
+                    sesiones_ids=[s.id]
                 ))
 
             # H04: Actividad fuera de franja autorizada (ej. domingo o fuera de bloques 1 a 14)
@@ -201,7 +217,8 @@ class MotorReglasHorarias:
                     alternativas_sugeridas=[
                         AlternativaSugerida("ajustar_horario", "Reubicar la sesión dentro de las franjas horarias institucionales estándar.")
                     ],
-                    responsable_resolucion="Coordinador S2"
+                    responsable_resolucion="Coordinador S2",
+                    sesiones_ids=[s.id]
                 ))
 
             # H05: Capacidad del aula insuficiente (Cupos propuestos > Capacidad utilizable).
@@ -220,7 +237,8 @@ class MotorReglasHorarias:
                         AlternativaSugerida("cambio_sala", f"Reasignar a un aula con capacidad mayor o igual a {s.cupo_seccion} cupos."),
                         AlternativaSugerida("ajuste_cupo", f"Ajustar el cupo de la sección a {s.sala_capacidad} estudiantes si la demanda lo admite.")
                     ],
-                    responsable_resolucion="Coordinador S2 / Dirección de Escuela"
+                    responsable_resolucion="Coordinador S2 / Dirección de Escuela",
+                    sesiones_ids=[s.id]
                 ))
 
         return conflictos
@@ -295,32 +313,84 @@ class MotorReglasHorarias:
 
                 # Verificar si hay choque de cohorte obligatoria
                 cruce_cohorte = any(
-                    s.id != sesion_afectada.id and s.nivel_curricular == sesion_afectada.nivel_curricular and
-                    s.es_obligatoria and sesion_afectada.es_obligatoria and
+                    s.id != sesion_afectada.id and (
+                        (s.nivel_curricular == sesion_afectada.nivel_curricular and
+                         s.es_obligatoria and sesion_afectada.es_obligatoria) or
+                        self._misma_combinacion(s.asignatura_codigo, sesion_afectada.asignatura_codigo)
+                    ) and
                     _intervalos_se_solapan(s.dia, s.hora_inicio, s.hora_fin, dia, h_ini, h_fin)
                     for s in todas_las_sesiones
                 )
                 if cruce_cohorte:
                     continue
 
-                # Verificar si la sala original está libre en esa nueva franja
-                if sesion_afectada.sala_id:
-                    sala_ocupada = any(
-                        s.id != sesion_afectada.id and s.sala_id == sesion_afectada.sala_id and
+                # Sala para la nueva franja: la original si es apta y está libre; si no (ej. aforo
+                # insuficiente), la primera sala compatible libre. Así la alternativa no arrastra un H05.
+                def sala_libre(sala_id):
+                    return not any(
+                        s.id != sesion_afectada.id and s.sala_id == sala_id and
                         _intervalos_se_solapan(s.dia, s.hora_inicio, s.hora_fin, dia, h_ini, h_fin)
                         for s in todas_las_sesiones
                     )
-                    if not sala_ocupada:
-                        alternativas_validas.append({
-                            "tipo": "cambio_franja",
-                            "sala_id": sesion_afectada.sala_id,
-                            "sala_codigo": sesion_afectada.sala_codigo,
-                            "dia": dia,
-                            "bloque_inicio": b_ini,
-                            "bloque_fin": b_fin,
-                            "hora_inicio": h_ini,
-                            "hora_fin": h_fin,
-                            "descripcion": f"Mover al {dia} {h_ini}-{h_fin} en sala {sesion_afectada.sala_codigo}."
-                        })
 
-        return alternativas_validas[:5]  # Devolver hasta 5 mejores alternativas
+                def sala_apta(sala):
+                    if sesion_afectada.tipo_sesion == "Laboratorio" and "Laboratorio" not in sala.get("tipo", ""):
+                        return False
+                    return sala["capacidad"] >= sesion_afectada.cupo_seccion
+
+                original_apta = (sesion_afectada.sala_id is not None and
+                                 (sesion_afectada.sala_capacidad or 0) >= sesion_afectada.cupo_seccion)
+                destino = None
+                if original_apta and sala_libre(sesion_afectada.sala_id):
+                    destino = (sesion_afectada.sala_id, sesion_afectada.sala_codigo)
+                else:
+                    for sala in sorted(salas_disponibles, key=lambda x: x["capacidad"]):
+                        if sala_apta(sala) and sala_libre(sala["id"]):
+                            destino = (sala["id"], sala["codigo"])
+                            break
+                if destino:
+                    alternativas_validas.append({
+                        "tipo": "cambio_franja",
+                        "sala_id": destino[0],
+                        "sala_codigo": destino[1],
+                        "dia": dia,
+                        "bloque_inicio": b_ini,
+                        "bloque_fin": b_fin,
+                        "hora_inicio": h_ini,
+                        "hora_fin": h_fin,
+                        "descripcion": f"Mover al {dia} {h_ini}-{h_fin} en sala {destino[1]}."
+                    })
+
+        # 3. Validar cada alternativa contra TODAS las reglas simulando el cambio: se descartan las que
+        #    dejan o crean un bloqueo en la sesión; las que dejan una regla condicionada se marcan.
+        salas_por_id = {sa["id"]: sa for sa in salas_disponibles}
+        revisadas: List[Dict[str, Any]] = []
+        for alt in alternativas_validas:
+            restantes = self.validar_alternativa(sesion_afectada, alt, todas_las_sesiones, salas_por_id)
+            if any(c.severidad == "bloqueante" for c in restantes):
+                continue
+            alt["advertencias"] = sorted({c.regla_codigo for c in restantes})
+            revisadas.append(alt)
+        # Primero las que no dejan ninguna regla pendiente
+        revisadas.sort(key=lambda a: len(a["advertencias"]))
+        return revisadas[:5]  # Devolver hasta 5 mejores alternativas
+
+    def validar_alternativa(self, sesion: SesionEvaluacion, alt: Dict[str, Any],
+                            todas: List[SesionEvaluacion], salas_por_id: Dict[int, Dict[str, Any]]):
+        """Simula aplicar la alternativa y devuelve los conflictos que seguirían afectando a la sesión."""
+        from dataclasses import replace
+        sala = salas_por_id.get(alt.get("sala_id"), {})
+        movida = replace(
+            sesion,
+            dia=alt.get("dia", sesion.dia),
+            bloque_inicio=alt.get("bloque_inicio", sesion.bloque_inicio),
+            bloque_fin=alt.get("bloque_fin", sesion.bloque_fin),
+            hora_inicio=alt.get("hora_inicio", sesion.hora_inicio),
+            hora_fin=alt.get("hora_fin", sesion.hora_fin),
+            sala_id=alt.get("sala_id", sesion.sala_id),
+            sala_codigo=alt.get("sala_codigo", sesion.sala_codigo),
+            sala_tipo=sala.get("tipo", sesion.sala_tipo),
+            sala_capacidad=sala.get("capacidad", sesion.sala_capacidad),
+        )
+        simuladas = [movida if s.id == sesion.id else s for s in todas]
+        return [c for c in self.validar_sesiones(simuladas) if sesion.id in c.sesiones_ids]

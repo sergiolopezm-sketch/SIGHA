@@ -3,6 +3,7 @@ export type RolUsuario =
   | 'unidad_prestadora'
   | 'coordinador_s2'
   | 'autoridad_s3'
+  | 'politica_s5'
   | 'auditor_s3_star'
   | 'usuario_consulta';
 
@@ -25,6 +26,14 @@ export interface Asignatura {
   creditos: number;
   obligatoria: boolean;
   modalidad: string;
+  regimen: string;
+  periodicidad: 'Anual' | 'Semestral';
+  requisito_original: string | null;
+  requisito_nivel: number | null;
+  prerrequisitos: string[];
+  fuente: string | null;
+  obligatoria_origen: string;
+  prestador_origen: string;
   unidad_prestadora_id: number | null;
   prestador_nombre: string;
   estado_solicitud: string;
@@ -87,6 +96,7 @@ export interface AlternativaConflicto {
   bloque_fin?: number;
   hora_inicio?: string;
   hora_fin?: string;
+  advertencias?: string[];
 }
 
 export interface Conflicto {
@@ -100,6 +110,7 @@ export interface Conflicto {
   descripcion: string;
   responsable: string;
   sesion_objetivo_id: number | null;
+  secciones_ids: number[];
   alternativas: AlternativaConflicto[];
 }
 
@@ -120,6 +131,7 @@ export interface ProgramacionEstado {
   historial: ProgramacionResumen[];
   secciones_totales: number;
   secciones_aprobadas: number;
+  versiones_nuevas_aprobadas: number;
   secciones_pendientes: string[];
   bloqueantes_abiertos: number;
   puede_publicar: boolean;
@@ -139,38 +151,84 @@ export interface VersionHorario {
   clase_dato: string;
 }
 
+export interface Kpi {
+  id: string;
+  nombre: string;
+  formula: string;
+  numerador: number | null;
+  denominador: number | null;
+  valor: number | null;
+  meta: number | null;
+  sentido: 'max' | 'min' | 'revisar';
+  estado: 'cumple' | 'incumple' | 'nc' | 'revisar';
+  motivo_nc: string | null;
+  detalle: string[];
+  clase_dato: string;
+  corte: string;
+  version_formula: string;
+  frecuencia: string;
+  umbral: string;
+  actuacion: string;
+}
+
 export interface KpiData {
-  antecedentes_diagnostico: {
-    K1_choques_percibidos: {
-      codigo: string;
-      nombre: string;
-      valor: number;
-      unidad: string;
-      numerador: number;
-      denominador: number;
-      fuente: string;
-      nota: string;
-    };
-    K2_cambios_percibidos: {
-      codigo: string;
-      nombre: string;
-      valor: number;
-      unidad: string;
-      numerador: number;
-      denominador: number;
-      fuente: string;
-      nota: string;
-    };
+  filtros: { escuela_id: number | null; periodo_id: number | null; corte: string };
+  diagnostico: {
+    fuente: string;
+    nota: string;
+    indicadores: { id: string; nombre: string; numerador: number; denominador: number; valor: number }[];
   };
-  kpis_operativos: Record<string, {
-    nombre: string;
-    valor: number | string;
-    unidad: string;
-    numerador: number;
-    denominador: number;
-    interpretacion: string;
-  }>;
-  fecha_corte: string;
+  kpis: Kpi[];
+  complementarios: { id: string; nombre: string; estado: string; motivo_nc: string }[];
+  aviso: string;
+}
+
+export interface FiltrosKpi {
+  escuela_id?: number;
+  periodo_id?: number;
+  corte?: string;
+}
+
+export interface Periodo {
+  id: number;
+  etiqueta: string;
+}
+
+export interface AvisoCambio {
+  id: number;
+  mensaje: string;
+  destino: string;
+  fecha: string;
+}
+
+export interface SesionDescrita {
+  tipo: string;
+  dia: string;
+  bloques: string;
+  horario: string;
+  docente: string;
+  sala: string;
+  cupo: number;
+}
+
+export interface ComparacionVersion {
+  asignatura: string;
+  seccion: number;
+  version_anterior: { numero: number; estado: string };
+  version_nueva: { numero: number; estado: string };
+  antes: SesionDescrita[];
+  despues: SesionDescrita[];
+  diferencias: { sesion: number; campo: string; antes: string | number | null; despues: string | number | null }[];
+  cambio_bloque: boolean;
+  motivo: { fecha: string; actor: string; motivo: string }[];
+  autorizacion: { autoridad: string; rol: string; fundamento: string; fecha: string } | null;
+}
+
+export interface SesionUsuario {
+  token: string;
+  username: string;
+  rol: RolUsuario;
+  alias: string;
 }
 
 export interface AlertaAlgedonicaData {
@@ -181,6 +239,15 @@ export interface AlertaAlgedonicaData {
   motivo?: string;
   nivel_actual?: string;
   via?: 'escalamiento_ordinario' | 'alerta_directa_s5';
+  asignatura_codigo?: string;
+  periodo?: string;
+  regla_disparo?: string;
+  decision_tomada?: string | null;
+  fecha_recepcion?: string | null;
+  recibida_por?: string | null;
+  fecha_cierre?: string | null;
+  motivo_cierre?: string | null;
+  abiertas?: number;
   responsable?: string;
   estado?: string;
   alternativas_examinadas?: string;

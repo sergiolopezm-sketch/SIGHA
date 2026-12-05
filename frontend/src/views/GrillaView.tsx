@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { SesionGrilla, Conflicto } from '../types';
-import { useRol, puede, SinPermiso } from '../permisos';
+import { useRol, puede, SinPermiso, esSoloLectura } from '../permisos';
+import { Ayuda, TEXTOS_AYUDA } from '../components/Ayuda';
 import {
   Calendar, AlertTriangle, CheckCircle, Play, Sparkles,
   ChevronRight, ChevronLeft, MapPin, User, Users, RefreshCw, X
@@ -166,6 +167,12 @@ export const GrillaView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <Ayuda titulo="Ayuda: choques, cupos y alternativas" abiertaInicial={esSoloLectura(rol)}>
+        {TEXTOS_AYUDA.choque}
+        {TEXTOS_AYUDA.cupos}
+        {esSoloLectura(rol) && TEXTOS_AYUDA.rolEstudiante}
+      </Ayuda>
 
       {/* Banner de Mensaje de Acción */}
       {mensajeAccion && (
@@ -354,7 +361,12 @@ export const GrillaView: React.FC = () => {
                             key={aIdx}
                             className="bg-white p-2 rounded border border-slate-200 text-[10px] flex items-center justify-between gap-1 shadow-2xs"
                           >
-                            <span className="text-slate-700 leading-tight">{alt.descripcion}</span>
+                            <span className="text-slate-700 leading-tight">
+                              {alt.descripcion}
+                              {alt.advertencias && alt.advertencias.length > 0 && (
+                                <span className="block text-amber-700">Deja pendiente: {alt.advertencias.join(', ')}</span>
+                              )}
+                            </span>
                             {/* Solo alternativas concretas (con franja o sala) se pueden aplicar */}
                             {alt.dia && conf.sesion_objetivo_id ? (
                               puede(rol, 'conciliar_conflicto') ? (

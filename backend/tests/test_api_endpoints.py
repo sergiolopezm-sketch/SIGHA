@@ -42,7 +42,7 @@ def test_catalogo_59_asignaturas_plan_antiguo(db):
     assert len(asignaturas) == 59
     assert asignaturas[0]["codigo"] == "23011"
     assert asignaturas[0]["nombre"] == "Cálculo Diferencial"
-    assert asignaturas[-1]["codigo"] == "25123"
+    assert asignaturas[-1]["codigo"] == "5123"  # código de la planilla (antes 25123 en la semilla)
     assert asignaturas[-1]["nombre"] == "Electivo Especialidad IV"
 
 
@@ -72,10 +72,10 @@ def test_generar_nivel_automatico_10_nivel(db):
 
 
 def test_kpis_estructura_y_valores(db):
-    data = get_kpis(db)
-    assert "antecedentes_diagnostico" in data
-    assert "kpis_operativos" in data
-    assert data["antecedentes_diagnostico"]["K1_choques_percibidos"]["valor"] == 62.1
-    assert data["antecedentes_diagnostico"]["K2_cambios_percibidos"]["valor"] == 55.2
-    assert "K3" in data["kpis_operativos"]
-    assert "K6" in data["kpis_operativos"]
+    data = get_kpis(db=db)
+    assert data["diagnostico"]["indicadores"][0]["valor"] == 62.07
+    assert {k["id"] for k in data["kpis"]} == {"K3", "K4", "K5", "K6", "K7"}
+    for k in data["kpis"]:
+        assert {"numerador", "denominador", "valor", "meta", "estado", "corte", "version_formula"} <= set(k)
+        if k["valor"] is None:
+            assert k["estado"] == "nc" and k["motivo_nc"]

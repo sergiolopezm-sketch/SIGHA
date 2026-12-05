@@ -1,0 +1,60 @@
+codigo;nombre;nivel;horas_teoria;horas_lab;creditos;requisitos;periodicidad
+23011;Cálculo Diferencial;1;8;0;10;;S
+23012;Álgebra;1;6;0;8;;S
+24013;Química General;1;6;0;8;;S
+5014;Introducción a la Ingeniería Civil Industrial;1;2;0;2;;A
+5015;Taller de Estrategias de Aprendizaje para Ingenieros;1;0;4;2;;A
+23021;Cálculo Integral;2;6;0;8;23011;S
+23022;Álgebra Lineal;2;6;0;7;23012;S
+22023;Física Newtoniana para Ingenieros;2;6;2;10;23011;S
+5024;Filosofía de las Ciencias de la Ingeniería;2;4;0;5;;S
+23031;Cálculo Vectorial;3;6;0;8;23021, 23022;S
+23032;Ecuaciones Diferenciales;3;6;0;7;23021;S
+3033;Dibujo de Ingeniería;3;2;2;5;1º Nivel;S
+7034;Fundamentos de Programación y Computación;3;2;2;6;23022;S
+5035;Taller de Habilidades Comunicativas para Ingenieros;3;0;4;4;5024;S
+3041;Termodinámica;4;4;0;5;23032;S
+23042;Estadística Aplicada;4;6;0;6;23021;S
+22043;Electromagnetismo;4;6;2;9;22023, 23031;S
+1044;Mecánica Estática;4;6;0;7;22023, 23031;S
+5045;Taller de Creatividad;4;0;2;3;5014;S
+23051;Métodos Numéricos;5;6;0;7;23032;S
+3052;Ingeniería de Materiales;5;2;2;5;22023;S
+22053;Óptica y Ondas;5;4;2;5;22043;S
+1054;Mecánica de Sólidos;5;6;0;8;1044;S
+4055;Inglés para Ingenieros I;5;2;2;5;4º Nivel;S
+3061;Mecánica de Fluidos;6;4;2;7;03041, 01054;S
+5062;Fundamentos de la Economía;6;6;0;5;4º Nivel;S
+5063;Análisis Multivariante y Econometría;6;4;0;7;23042;S
+5064;Investigación de Operaciones;6;4;0;6;23021, 07034;S
+4065;Inglés para Ingenieros II;6;2;2;5;4055;S
+5071;Tecnologías de la Información;7;2;2;5;7034;A
+5072;Administración de Empresas;7;4;0;5;5062;S
+5073;Contabilidad General y de Costos;7;4;0;5;4º Nivel;A
+5074;Modelos Estocásticos y Simulación;7;4;0;5;5064;A
+5075;Marketing;7;4;0;5;05062, 05063;A
+4076;Inglés para Ingenieros III;7;2;2;5;4065;S
+5081;Ingeniería de Software;8;2;2;5;5071;A
+5082;Taller de Trabajo en Equipo;8;0;4;5;6º Nivel;S
+5083;Preparación y Evaluación de Proyectos;8;4;0;5;5062;S
+5084;Producción;8;4;2;5;5074;A
+5085;Gestión del Capital Humano;8;4;0;5;5072;A
+4086;Inglés para Ingenieros IV;8;2;2;5;4076;S
+5091;Teoría de Sistemas;9;4;0;5;5081;A
+5092;Taller de Innovación y Emprendimiento;9;0;4;5;6º Nivel;S
+5093;Evaluación Social de Proyectos;9;2;0;5;5083;A
+5094;Procesos Industriales;9;4;0;5;5084;A
+5095;Gestión Financiera;9;4;0;5;05072, 05073;A
+5096;Derecho Empresarial;9;4;0;5;05072, 05073;A
+5101;Sistemas de Información para la Gestión;10;4;0;5;5091;A
+5102;Taller de Liderazgo;10;0;4;5;7º Nivel;S
+5103;Gestión de Proyectos;10;2;2;5;5093;A
+5104;Gestión de la Producción;10;4;0;5;5094;A
+5105;Dirección Estratégica;10;4;0;5;5095;A
+5106;Prevención de Riesgos y Medio Ambiente;10;4;0;5;5094;A
+5111;Proyecto de Título I;11;0;4;20;10º Nivel;S
+5112;Electivo Especialidad I;11;0;4;5;8º Nivel;S
+5113;Electivo Especialidad II;11;0;4;5;8º Nivel;S
+5121;Proyecto de Título II;12;0;4;20;5111;S
+5122;Electivo Especialidad III;12;0;4;5;8º Nivel;S
+5123;Electivo Especialidad IV;12;0;4;5;8º Nivel;S

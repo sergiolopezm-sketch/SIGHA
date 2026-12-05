@@ -9,9 +9,74 @@ from app.db.models import (
     Escuela, Programa, PlanCurricular, AsignaturaPlan, UnidadPrestadora,
     Periodo, Hito, Docente, Sala, Disponibilidad, RequerimientoDocente,
     RespuestaDocente, Seccion, PropuestaHorario, Sesion, ReglaProgramacion,
-    Usuario, Bitacora, PublicacionVersion, CambioHorario, AlertaAlgedonica
+    Usuario, Bitacora, PublicacionVersion, CambioHorario, AlertaAlgedonica,
+    ImportacionLote, CombinacionCurricular
 )
 import bcrypt
+from app.db.catalogo import leer_catalogo, conciliar, resolver_codigo, FUENTE as FUENTE_CATALOGO
+
+# Unidad prestadora y obligatoriedad: NO están en la planilla; asignación simulada para la demo.
+PRESTADOR_SIMULADO = {
+    "Cálculo Diferencial": ("dept_cb", True),
+    "Álgebra": ("dept_cb", True),
+    "Química General": ("dept_cb", True),
+    "Introducción a la Ingeniería Civil Industrial": ("dept_ind", True),
+    "Taller de Estrategias de Aprendizaje para Ingenieros": ("dept_ind", True),
+    "Cálculo Integral": ("dept_cb", True),
+    "Álgebra Lineal": ("dept_cb", True),
+    "Física Newtoniana para Ingenieros": ("dept_cb", True),
+    "Filosofía de las Ciencias de la Ingeniería": ("dept_ind", True),
+    "Cálculo Vectorial": ("dept_cb", True),
+    "Ecuaciones Diferenciales": ("dept_cb", True),
+    "Dibujo de Ingeniería": ("dept_mec", True),
+    "Fundamentos de Programación y Computación": ("dept_comp", True),
+    "Taller de Habilidades Comunicativas para Ingenieros": ("dept_ind", True),
+    "Termodinámica": ("dept_mec", True),
+    "Estadística Aplicada": ("dept_ind", True),
+    "Electromagnetismo": ("dept_cb", True),
+    "Mecánica Estática": ("dept_mec", True),
+    "Taller de Creatividad": ("dept_ind", True),
+    "Métodos Numéricos": ("dept_comp", True),
+    "Ingeniería de Materiales": ("dept_mec", True),
+    "Óptica y Ondas": ("dept_cb", True),
+    "Mecánica de Sólidos": ("dept_mec", True),
+    "Inglés para Ingenieros I": ("dept_ind", True),
+    "Mecánica de Fluidos": ("dept_mec", True),
+    "Fundamentos de la Economía": ("dept_ind", True),
+    "Análisis Multivariante y Econometría": ("dept_ind", True),
+    "Investigación de Operaciones": ("dept_ind", True),
+    "Inglés para Ingenieros II": ("dept_ind", True),
+    "Tecnologías de la Información": ("dept_comp", True),
+    "Administración de Empresas": ("dept_ind", True),
+    "Contabilidad General y de Costos": ("dept_ind", True),
+    "Modelos Estocásticos y Simulación": ("dept_ind", True),
+    "Marketing": ("dept_ind", True),
+    "Inglés para Ingenieros III": ("dept_ind", True),
+    "Ingeniería de Software": ("dept_comp", True),
+    "Taller de Trabajo en Equipo": ("dept_ind", True),
+    "Preparación y Evaluación de Proyectos": ("dept_ind", True),
+    "Producción": ("dept_ind", True),
+    "Gestión del Capital Humano": ("dept_ind", True),
+    "Inglés para Ingenieros IV": ("dept_ind", True),
+    "Teoría de Sistemas": ("dept_ind", True),
+    "Taller de Innovación y Emprendimiento": ("dept_ind", True),
+    "Evaluación Social de Proyectos": ("dept_ind", True),
+    "Procesos Industriales": ("dept_ind", True),
+    "Gestión Financiera": ("dept_ind", True),
+    "Derecho Empresarial": ("dept_ind", True),
+    "Sistemas de Información para la Gestión": ("dept_ind", True),
+    "Taller de Liderazgo": ("dept_ind", True),
+    "Gestión de Proyectos": ("dept_ind", True),
+    "Gestión de la Producción": ("dept_ind", True),
+    "Dirección Estratégica": ("dept_ind", True),
+    "Prevención de Riesgos y Medio Ambiente": ("dept_ind", True),
+    "Proyecto de Título I": ("dept_ind", True),
+    "Electivo Especialidad I": ("dept_ind", False),
+    "Electivo Especialidad II": ("dept_ind", False),
+    "Proyecto de Título II": ("dept_ind", True),
+    "Electivo Especialidad III": ("dept_ind", False),
+    "Electivo Especialidad IV": ("dept_ind", False),
+}
 
 
 def hash_password(password: str) -> str:
@@ -91,97 +156,43 @@ def seed_database():
         dept_comp = db.query(UnidadPrestadora).filter_by(nombre="Departamento de Computación").first()
         dept_mec = db.query(UnidadPrestadora).filter_by(nombre="Departamento de Mecánica y Materiales").first()
 
-        # 5. Las 59 Asignaturas Documentales del Plan Antiguo ICI
+        # 5. Catálogo curricular maestro: 59 asignaturas desde la planilla (app/data/*.csv)
         if db.query(AsignaturaPlan).count() == 0:
-            # Lista de 59 asignaturas agrupadas por nivel (malla oficial)
-            asignaturas_data = [
-                # 1 Semestre
-                ("23011", "Cálculo Diferencial", 1, 6, 0, 10, dept_cb.id, True),
-                ("23012", "Álgebra", 1, 6, 0, 8, dept_cb.id, True),
-                ("24013", "Química General", 1, 6, 0, 8, dept_cb.id, True),
-                ("25014", "Introducción a la Ingeniería Civil Industrial", 1, 4, 0, 6, dept_ind.id, True),
-                ("25015", "Taller de Estrategias de Aprendizaje para Ingenieros", 1, 2, 2, 4, dept_ind.id, True),
-                # 2 Semestre
-                ("23021", "Cálculo Integral", 2, 6, 0, 10, dept_cb.id, True),
-                ("23022", "Álgebra Lineal", 2, 6, 0, 8, dept_cb.id, True),
-                ("24023", "Física Newtoniana para Ingenieros", 2, 4, 2, 8, dept_cb.id, True),
-                ("25024", "Filosofía de las Ciencias de la Ingeniería", 2, 4, 0, 6, dept_ind.id, True),
-                # 3 Semestre
-                ("23031", "Cálculo Vectorial", 3, 6, 0, 8, dept_cb.id, True),
-                ("23032", "Ecuaciones Diferenciales", 3, 6, 0, 8, dept_cb.id, True),
-                ("25033", "Dibujo de Ingeniería", 3, 2, 4, 6, dept_mec.id, True),
-                ("25034", "Fundamentos de Programación y Computación", 3, 2, 4, 6, dept_comp.id, True),
-                ("25035", "Taller de Habilidades Comunicativas para Ingenieros", 3, 2, 2, 4, dept_ind.id, True),
-                # 4 Semestre
-                ("25041", "Termodinámica", 4, 4, 2, 8, dept_mec.id, True),
-                ("25042", "Estadística Aplicada", 4, 4, 2, 8, dept_ind.id, True),
-                ("24043", "Electromagnetismo", 4, 4, 2, 8, dept_cb.id, True),
-                ("25044", "Mecánica Estática", 4, 4, 0, 6, dept_mec.id, True),
-                ("25045", "Taller de Creatividad", 4, 2, 2, 4, dept_ind.id, True),
-                # 5 Semestre
-                ("25051", "Métodos Numéricos", 5, 4, 2, 6, dept_comp.id, True),
-                ("25052", "Ingeniería de Materiales", 5, 4, 2, 6, dept_mec.id, True),
-                ("24053", "Óptica y Ondas", 5, 4, 2, 6, dept_cb.id, True),
-                ("25054", "Mecánica de Sólidos", 5, 4, 0, 6, dept_mec.id, True),
-                ("25055", "Inglés para Ingenieros I", 5, 2, 2, 4, dept_ind.id, True),
-                # 6 Semestre
-                ("25061", "Mecánica de Fluidos", 6, 4, 2, 6, dept_mec.id, True),
-                ("25062", "Fundamentos de la Economía", 6, 4, 0, 6, dept_ind.id, True),
-                ("25063", "Análisis Multivariante y Econometría", 6, 4, 2, 6, dept_ind.id, True),
-                ("25064", "Investigación de Operaciones", 6, 4, 2, 8, dept_ind.id, True),
-                ("25065", "Inglés para Ingenieros II", 6, 2, 2, 4, dept_ind.id, True),
-                # 7 Semestre
-                ("25071", "Tecnologías de la Información", 7, 4, 2, 6, dept_comp.id, True),
-                ("25072", "Administración de Empresas", 7, 4, 0, 6, dept_ind.id, True),
-                ("25073", "Contabilidad General y de Costos", 7, 4, 2, 6, dept_ind.id, True),
-                ("25074", "Modelos Estocásticos y Simulación", 7, 4, 2, 6, dept_ind.id, True),
-                ("25075", "Marketing", 7, 4, 0, 6, dept_ind.id, True),
-                ("25076", "Inglés para Ingenieros III", 7, 2, 2, 4, dept_ind.id, True),
-                # 8 Semestre
-                ("5081", "Ingeniería de Software", 8, 4, 2, 6, dept_comp.id, True),
-                ("25082", "Taller de Trabajo en Equipo", 8, 2, 2, 4, dept_ind.id, True),
-                ("25083", "Preparación y Evaluación de Proyectos", 8, 4, 2, 6, dept_ind.id, True),
-                ("25084", "Producción", 8, 4, 2, 6, dept_ind.id, True),
-                ("25085", "Gestión del Capital Humano", 8, 4, 0, 6, dept_ind.id, True),
-                ("25086", "Inglés para Ingenieros IV", 8, 2, 2, 4, dept_ind.id, True),
-                # 9 Semestre
-                ("25091", "Teoría de Sistemas", 9, 4, 0, 6, dept_ind.id, True),
-                ("25092", "Taller de Innovación y Emprendimiento", 9, 2, 2, 4, dept_ind.id, True),
-                ("25093", "Evaluación Social de Proyectos", 9, 4, 0, 6, dept_ind.id, True),
-                ("25094", "Procesos Industriales", 9, 4, 2, 6, dept_ind.id, True),
-                ("25095", "Gestión Financiera", 9, 4, 0, 6, dept_ind.id, True),
-                ("25096", "Derecho Empresarial", 9, 4, 0, 6, dept_ind.id, True),
-                # 10 Semestre
-                ("25101", "Sistemas de Información para la Gestión", 10, 4, 2, 6, dept_ind.id, True),
-                ("5102", "Taller de Liderazgo", 10, 2, 2, 4, dept_ind.id, True),
-                ("25103", "Gestión de Proyectos", 10, 4, 2, 6, dept_ind.id, True),
-                ("25104", "Gestión de la Producción", 10, 4, 2, 6, dept_ind.id, True),
-                ("25105", "Dirección Estratégica", 10, 4, 0, 6, dept_ind.id, True),
-                ("25106", "Prevención de Riesgos y Medio Ambiente", 10, 4, 0, 6, dept_ind.id, True),
-                # 11 Semestre
-                ("25111", "Proyecto de Título I", 11, 4, 4, 12, dept_ind.id, True),
-                ("25112", "Electivo Especialidad I", 11, 4, 0, 6, dept_ind.id, False),
-                ("25113", "Electivo Especialidad II", 11, 4, 0, 6, dept_ind.id, False),
-                # 12 Semestre
-                ("25121", "Proyecto de Título II", 12, 4, 4, 14, dept_ind.id, True),
-                ("25122", "Electivo Especialidad III", 12, 4, 0, 6, dept_ind.id, False),
-                ("25123", "Electivo Especialidad IV", 12, 4, 0, 6, dept_ind.id, False),
-            ]
-
-            for cod, nom, niv, ht, hl, cred, prest_id, oblig in asignaturas_data:
-                db.add(AsignaturaPlan(
-                    plan_id=plan_ici.id,
-                    codigo=cod,
-                    nombre=nom,
-                    nivel=niv,
-                    horas_teoria=ht,
-                    horas_lab=hl,
-                    creditos=cred,
-                    obligatoria=oblig,
-                    modalidad="Presencial",
-                    unidad_prestadora_id=prest_id,
-                    clase_dato="documental"
-                ))
+            filas = leer_catalogo()
+            reporte = conciliar(filas)
+            if not reporte["valido"]:
+                raise ValueError(f"Catálogo inválido, no se carga: {reporte['errores']}")
+            deptos = {"dept_cb": dept_cb, "dept_ind": dept_ind, "dept_comp": dept_comp, "dept_mec": dept_mec}
+            por_codigo = {}
+            for f in filas:
+                depto, oblig = PRESTADOR_SIMULADO[f.nombre]
+                asig = AsignaturaPlan(
+                    plan_id=plan_ici.id, codigo=f.codigo, nombre=f.nombre, nivel=f.nivel,
+                    horas_teoria=f.horas_teoria, horas_lab=f.horas_lab, creditos=f.creditos,
+                    regimen="Semestral", periodicidad=f.periodicidad,
+                    requisito_original=f.requisito_original or None, requisito_nivel=f.requisito_nivel,
+                    fuente=f"{FUENTE_CATALOGO}, fila {f.fila}",
+                    obligatoria=oblig, obligatoria_origen="simulado",
+                    modalidad="Presencial", unidad_prestadora_id=deptos[depto].id, prestador_origen="simulado",
+                    clase_dato="documental",
+                )
+                db.add(asig)
+                por_codigo[f.codigo] = asig
+            db.flush()
+            codigos = list(por_codigo)
+            for f in filas:
+                for lit in f.requisitos_codigo:
+                    res, _ = resolver_codigo(lit, codigos)
+                    por_codigo[f.codigo].prerrequisitos.append(por_codigo[res])
+            db.add(ImportacionLote(
+                tipo_entidad="asignaturas", fuente_archivo="catalogo_ici_plan_antiguo.csv",
+                registros_procesados=reporte["filas"], registros_insertados=reporte["filas"],
+                registros_con_error=0, estado="completado",
+                resumen_resultado=(f"{reporte['filas']} filas; {reporte['anuales']} anuales; "
+                                   f"{reporte['con_laboratorio']} con laboratorio; {reporte['con_requisito']} con requisito. "
+                                   f"Transformaciones: {'; '.join(reporte['transformaciones'])}"),
+                clase_dato="documental",
+            ))
             db.commit()
 
         # 6. Período e Hitos
@@ -280,173 +291,86 @@ def seed_database():
                         ))
             db.commit()
 
-        # 10. Usuarios del Sistema
+        # 10. Usuarios de prueba (cuentas ficticias para el modo autenticado; contraseñas con hash bcrypt)
         if db.query(Usuario).count() == 0:
             usuarios = [
-                Usuario(username="director_civil", password_hash=hash_password("civil2026"), rol="director_escuela", alias_ficticio="Director Escuela Ing. Civil (S1)", clase_dato="ficticio"),
-                Usuario(username="prestador_ciencias", password_hash=hash_password("ciencias2026"), rol="unidad_prestadora", alias_ficticio="Jefe Depto. Ciencias Básicas", clase_dato="ficticio"),
-                Usuario(username="prestador_industrial", password_hash=hash_password("ind2026"), rol="unidad_prestadora", alias_ficticio="Jefe Depto. Ing. Industrial", clase_dato="ficticio"),
-                Usuario(username="coordinador_s2", password_hash=hash_password("coord2026"), rol="coordinador_s2", alias_ficticio="Coordinador Académico Transversal (S2)", clase_dato="ficticio"),
-                Usuario(username="autoridad_s3", password_hash=hash_password("decanato2026"), rol="autoridad_s3", alias_ficticio="Autoridad Facultativa (S3)", clase_dato="ficticio"),
-                Usuario(username="auditor_s3_star", password_hash=hash_password("auditor2026"), rol="auditor_s3_star", alias_ficticio="Auditor de Calidad Docente (S3*)", clase_dato="ficticio"),
-                Usuario(username="estudiante_consulta", password_hash=hash_password("consulta2026"), rol="usuario_consulta", alias_ficticio="Estudiante ICI (Consulta)", clase_dato="ficticio"),
+                ("director_civil", "civil2026", "director_escuela", "Director Escuela Ing. Civil (S1)"),
+                ("prestador_ciencias", "ciencias2026", "unidad_prestadora", "Jefe Depto. Ciencias Básicas"),
+                ("prestador_industrial", "ind2026", "unidad_prestadora", "Jefe Depto. Ing. Industrial"),
+                ("coordinador_s2", "coord2026", "coordinador_s2", "Coordinador Académico Transversal (S2)"),
+                ("autoridad_s3", "decanato2026", "autoridad_s3", "Autoridad Facultativa (S3)"),
+                ("politica_s5", "consejo2026", "politica_s5", "Consejo de Facultad (S5)"),
+                ("auditor_s3_star", "auditor2026", "auditor_s3_star", "Auditor de Calidad Docente (S3*)"),
+                ("estudiante_consulta", "consulta2026", "usuario_consulta", "Estudiante ICI (Consulta)"),
             ]
-            db.add_all(usuarios)
+            for u, pw, rol, alias in usuarios:
+                db.add(Usuario(username=u, password_hash=hash_password(pw), rol=rol,
+                               alias_ficticio=alias, clase_dato="ficticio"))
             db.commit()
 
-        # 11. Cargar Solicitudes y Secciones para Escenarios de Prueba y Demo Clave
-        # Requerimiento 1: Cálculo Diferencial (Semestre 1)
-        asig_calc = db.query(AsignaturaPlan).filter_by(codigo="23011").first()
-        asig_alg = db.query(AsignaturaPlan).filter_by(codigo="23012").first()
-        asig_quim = db.query(AsignaturaPlan).filter_by(codigo="24013").first()
-        asig_lider = db.query(AsignaturaPlan).filter_by(codigo="5102").first()  # Taller Liderazgo (10 nivel)
-        asig_estrat = db.query(AsignaturaPlan).filter_by(codigo="25105").first() # Dirección Estratégica (10 nivel)
-        doc1 = db.query(Docente).filter_by(alias="Docente 01 (Matemáticas)").first()
-        doc2 = db.query(Docente).filter_by(alias="Docente 02 (Álgebra)").first()
-        doc7 = db.query(Docente).filter_by(alias="Docente 07 (Gestión)").first()
-        sala_cetec101 = db.query(Sala).filter_by(codigo="CETEC-101").first()
-        sala_cetec201 = db.query(Sala).filter_by(codigo="CETEC-201").first() # cap 30
-
+        # 11. Escenario demostrativo (datos sintéticos)
         if db.query(RequerimientoDocente).count() == 0:
-            # Requerimiento Cálculo
-            req_calc = RequerimientoDocente(
-                escuela_id=escuela_civil.id,
-                prestador_id=dept_cb.id,
-                asignatura_plan_id=asig_calc.id,
-                periodo_id=periodo_actual.id,
-                modalidad="Presencial",
-                horas_teoria=6,
-                horas_lab=0,
-                secciones_estimadas=1,
-                cupo_estimado=40,
-                fecha_limite="2026-01-15",
-                estado="respondido",
-                clase_dato="ficticio"
-            )
-            db.add(req_calc)
+            cod = lambda c: db.query(AsignaturaPlan).filter_by(codigo=c).first()
+            asig_calc, asig_alg, asig_quim = cod("23011"), cod("23012"), cod("24013")
+            asig_soft, asig_lider = cod("5081"), cod("5102")
+            doc = lambda a: db.query(Docente).filter_by(alias=a).first()
+            sala = lambda c: db.query(Sala).filter_by(codigo=c).first()
+
+            def requerimiento(asig, prestador, cupo, plazo, estado):
+                r = RequerimientoDocente(
+                    escuela_id=escuela_civil.id, prestador_id=prestador.id, asignatura_plan_id=asig.id,
+                    periodo_id=periodo_actual.id, horas_teoria=asig.horas_teoria, horas_lab=asig.horas_lab,
+                    secciones_estimadas=1, cupo_estimado=cupo, fecha_limite=plazo, estado=estado,
+                    clase_dato="ficticio")
+                db.add(r)
+                db.flush()
+                return r
+
+            def responder(req, docente, fecha):
+                db.add(RespuestaDocente(
+                    requerimiento_id=req.id, revision=1, factibilidad="confirmado", docente_sugerido_id=docente.id,
+                    recursos_ofrecidos="Disponibilidad confirmada en la franja propuesta",
+                    responsable="Jefe de Departamento", fecha_respuesta=fecha, clase_dato="ficticio"))
+
+            # Plazos del escenario (fechas ficticias del período 2026-1)
+            req_calc = requerimiento(asig_calc, dept_cb, 40, "2026-01-15", "respondido")
+            responder(req_calc, doc("Docente 01 (Matemáticas)"), datetime(2026, 1, 12, 10, 0))
+            req_alg = requerimiento(asig_alg, dept_cb, 40, "2026-01-15", "respondido")
+            responder(req_alg, doc("Docente 02 (Álgebra)"), datetime(2026, 1, 14, 16, 0))
+            req_soft = requerimiento(asig_soft, dept_comp, 35, "2026-01-15", "respondido")
+            responder(req_soft, doc("Docente 09 (Programación)"), datetime(2026, 1, 18, 9, 0))  # respuesta tardía
+            req_lid = requerimiento(asig_lider, dept_ind, 35, "2026-01-15", "respondido")
+            responder(req_lid, doc("Docente 07 (Gestión)"), datetime(2026, 1, 15, 18, 0))
+            # Química: sin respuesta válida y con el plazo vencido -> dispara la alerta algedónica automática
+            requerimiento(asig_quim, dept_cb, 40, "2026-01-10", "enviado")
             db.commit()
 
-            resp_calc = RespuestaDocente(
-                requerimiento_id=req_calc.id,
-                revision=1,
-                factibilidad="confirmado",
-                docente_sugerido_id=doc1.id,
-                recursos_ofrecidos="Docente disponible lunes y martes en la mañana",
-                responsable="Jefe Depto. Ciencias Básicas",
-                clase_dato="ficticio"
-            )
-            db.add(resp_calc)
+            def seccion_con_sesion(asig, req, cupo, tipo, dia, b_ini, b_fin, h_ini, h_fin, docente, sala_obj):
+                sec = Seccion(asignatura_plan_id=asig.id, periodo_id=periodo_actual.id, requerimiento_id=req.id,
+                              numero=1, cupo=cupo, clase_dato="ficticio")
+                db.add(sec)
+                db.flush()
+                prop = PropuestaHorario(seccion_id=sec.id, numero_version=1, estado="borrador", clase_dato="ficticio")
+                db.add(prop)
+                db.flush()
+                db.add(Sesion(propuesta_id=prop.id, tipo=tipo, dia=dia, bloque_inicio=b_ini, bloque_fin=b_fin,
+                              hora_inicio=h_ini, hora_fin=h_fin, docente_id=docente.id, sala_id=sala_obj.id,
+                              clase_dato="ficticio"))
 
-            # Requerimiento Álgebra
-            req_alg = RequerimientoDocente(
-                escuela_id=escuela_civil.id,
-                prestador_id=dept_cb.id,
-                asignatura_plan_id=asig_alg.id,
-                periodo_id=periodo_actual.id,
-                modalidad="Presencial",
-                horas_teoria=6,
-                horas_lab=0,
-                secciones_estimadas=1,
-                cupo_estimado=40,
-                fecha_limite="2026-01-15",
-                estado="respondido",
-                clase_dato="ficticio"
-            )
-            db.add(req_alg)
-            db.commit()
-
-            resp_alg = RespuestaDocente(
-                requerimiento_id=req_alg.id,
-                revision=1,
-                factibilidad="confirmado",
-                docente_sugerido_id=doc2.id,
-                recursos_ofrecidos="Docente disponible lunes a jueves",
-                responsable="Jefe Depto. Ciencias Básicas",
-                clase_dato="ficticio"
-            )
-            db.add(resp_alg)
-
-            # Requerimiento Taller de Liderazgo (10 nivel)
-            req_lid = RequerimientoDocente(
-                escuela_id=escuela_civil.id,
-                prestador_id=dept_ind.id,
-                asignatura_plan_id=asig_lider.id,
-                periodo_id=periodo_actual.id,
-                modalidad="Presencial",
-                horas_teoria=2,
-                horas_lab=2,
-                secciones_estimadas=1,
-                cupo_estimado=35,
-                fecha_limite="2026-01-15",
-                estado="respondido",
-                clase_dato="ficticio"
-            )
-            db.add(req_lid)
-
-            # Requerimiento Química (Pendiente de respuesta para probar K4)
-            req_quim = RequerimientoDocente(
-                escuela_id=escuela_civil.id,
-                prestador_id=dept_cb.id,
-                asignatura_plan_id=asig_quim.id,
-                periodo_id=periodo_actual.id,
-                modalidad="Presencial",
-                horas_teoria=6,
-                horas_lab=0,
-                secciones_estimadas=1,
-                cupo_estimado=40,
-                fecha_limite="2026-01-10", # Vencida para activar alerta y K4
-                estado="enviado",
-                clase_dato="ficticio"
-            )
-            db.add(req_quim)
-            db.commit()
-
-            # Crear secciones y propuestas iniciales para el Escenario Demostrativo (Colisión H02)
-            sec_calc = Seccion(asignatura_plan_id=asig_calc.id, periodo_id=periodo_actual.id, requerimiento_id=req_calc.id, numero=1, cupo=35, clase_dato="ficticio")
-            sec_alg = Seccion(asignatura_plan_id=asig_alg.id, periodo_id=periodo_actual.id, requerimiento_id=req_alg.id, numero=1, cupo=35, clase_dato="ficticio")
-            sec_lid = Seccion(asignatura_plan_id=asig_lider.id, periodo_id=periodo_actual.id, requerimiento_id=req_lid.id, numero=1, cupo=35, clase_dato="ficticio")
-            db.add_all([sec_calc, sec_alg, sec_lid])
-            db.commit()
-
-            prop_calc = PropuestaHorario(seccion_id=sec_calc.id, numero_version=1, estado="borrador", clase_dato="ficticio")
-            prop_alg = PropuestaHorario(seccion_id=sec_alg.id, numero_version=1, estado="borrador", clase_dato="ficticio")
-            prop_lid = PropuestaHorario(seccion_id=sec_lid.id, numero_version=1, estado="borrador", clase_dato="ficticio")
-            db.add_all([prop_calc, prop_alg, prop_lid])
-            db.commit()
-
-            # Caso Demostrativo Inicial: Ambas secciones en CETEC-101 el LUNES 08:00 - 09:30 (Colisión H02)
-            ses_calc = Sesion(
-                propuesta_id=prop_calc.id, tipo="Teoría", dia="LUNES",
-                bloque_inicio=1, bloque_fin=2, hora_inicio="08:00", hora_fin="09:30",
-                docente_id=doc1.id, sala_id=sala_cetec101.id, clase_dato="ficticio"
-            )
-            ses_alg = Sesion(
-                propuesta_id=prop_alg.id, tipo="Teoría", dia="LUNES",
-                bloque_inicio=1, bloque_fin=2, hora_inicio="08:00", hora_fin="09:30",
-                docente_id=doc2.id, sala_id=sala_cetec101.id, clase_dato="ficticio" # MISMA SALA H02!
-            )
-            # Sesión con H05: Taller de Liderazgo en CETEC-201 (Cupo 35 > Capacidad 30)
-            ses_lid = Sesion(
-                propuesta_id=prop_lid.id, tipo="Teoría", dia="MARTES",
-                bloque_inicio=3, bloque_fin=4, hora_inicio="09:45", hora_fin="11:15",
-                docente_id=doc7.id, sala_id=sala_cetec201.id, clase_dato="ficticio" # H05!
-            )
-            db.add_all([ses_calc, ses_alg, ses_lid])
-            db.commit()
-
-            # Alerta algedónica simulada inicial (por requerimiento de química vencido sin resolución)
-            alerta = AlertaAlgedonica(
-                asignatura_plan_id=asig_quim.id,
-                periodo_id=periodo_actual.id,
-                hito_id=hitos[0].id,
-                motivo="Asignatura obligatoria de 1º semestre sin respuesta de docencia a 4 días del plazo límite.",
-                estado="abierta",
-                nivel_actual="S2",
-                responsable_actual="Coordinador S2",
-                alternativas_examinadas="Búsqueda de docentes alternativos en Depto. Ciencias Básicas.",
-                clase_dato="ficticio"
-            )
-            db.add(alerta)
+            # H02: Cálculo y Álgebra en la misma sala el lunes 08:00
+            seccion_con_sesion(asig_calc, req_calc, 35, "Teoría", "LUNES", 1, 2, "08:00", "09:30",
+                               doc("Docente 01 (Matemáticas)"), sala("CETEC-101"))
+            seccion_con_sesion(asig_alg, req_alg, 35, "Teoría", "LUNES", 1, 2, "08:00", "09:30",
+                               doc("Docente 02 (Álgebra)"), sala("CETEC-101"))
+            # Avance mixto 8º/10º: Ingeniería de Software y Taller de Liderazgo en el mismo bloque y salas
+            # distintas (H06). Taller de Liderazgo además ofrece 35 cupos en una sala de 30 (H05).
+            seccion_con_sesion(asig_soft, req_soft, 30, "Teoría", "MARTES", 3, 4, "09:45", "11:15",
+                               doc("Docente 09 (Programación)"), sala("CETEC-102"))
+            seccion_con_sesion(asig_lider, req_lid, 35, "Taller", "MARTES", 3, 4, "09:45", "11:15",
+                               doc("Docente 07 (Gestión)"), sala("CETEC-201"))
+            db.add(CombinacionCurricular(
+                nombre="Estudiante ficticio de avance mixto 8º/10º (Ingeniería de Software + Taller de Liderazgo)",
+                codigos="5081,5102", periodo_id=periodo_actual.id, vigente=True, clase_dato="sintetico"))
             db.commit()
 
         print("Seed completado exitosamente.")

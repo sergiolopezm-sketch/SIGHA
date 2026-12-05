@@ -1,148 +1,131 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
-import { KpiData } from '../types';
-import { BarChart3, HelpCircle, Activity, Sparkles, TrendingUp, CheckCircle } from 'lucide-react';
+import { Escuela, KpiData, Periodo } from '../types';
+import { BarChart3, Filter, Download } from 'lucide-react';
+import { BloqueDiagnostico, GrillaKpis } from '../components/KpiTablero';
+import { Ayuda, TEXTOS_AYUDA } from '../components/Ayuda';
+
+const SIGLA_S1 = ['S1a', 'S1b', 'S1c', 'S1d', 'S1e'];
 
 export const KpiView: React.FC = () => {
-  const [kpi, setKpi] = useState<KpiData | null>(null);
-  const [cargando, setCargando] = useState<boolean>(true);
-  const [escenarioActivo, setEscenarioActivo] = useState<boolean>(false);
+  const [escuelas, setEscuelas] = useState<Escuela[]>([]);
+  const [periodos, setPeriodos] = useState<Periodo[]>([]);
+  const [escuelaId, setEscuelaId] = useState<string>('');
+  const [periodoId, setPeriodoId] = useState<string>('');
+  const [corte, setCorte] = useState<string>('');
+  const [data, setData] = useState<KpiData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [cargando, setCargando] = useState(true);
 
   useEffect(() => {
-    api.getKpi().then(data => {
-      setKpi(data);
-      setCargando(false);
-    });
+    api.getEscuelas().then(setEscuelas).catch(() => setEscuelas([]));
+    api.getPeriodos().then(setPeriodos).catch(() => setPeriodos([]));
   }, []);
 
+  useEffect(() => {
+    setCargando(true);
+    setError(null);
+    api.getKpi({
+      escuela_id: escuelaId ? Number(escuelaId) : undefined,
+      periodo_id: periodoId ? Number(periodoId) : undefined,
+      corte: corte || undefined,
+    })
+      .then(setData)
+      .catch((e) => setError(e.message))
+      .finally(() => setCargando(false));
+  }, [escuelaId, periodoId, corte]);
+
+  const exportarCsv = () => {
+    if (!data) return;
+    const filas = [
+      ['id', 'nombre', 'numerador', 'denominador', 'valor', 'estado', 'meta', 'corte', 'version_formula', 'motivo_nc'],
+      ...data.kpis.map((k) => [k.id, k.nombre, k.numerador, k.denominador, k.valor ?? 'N/C', k.estado, k.umbral, k.corte,
+        k.version_formula, k.motivo_nc ?? '']),
+    ];
+    const csv = filas.map((f) => f.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\n');
+    const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sigha_kpi_${escuelaId || 'todas'}_${periodoId || 'todos'}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <div className="space-y-6">
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <div className="flex items-center space-x-2">
-            <span className="text-[10px] font-bold bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded">
-              S4 Inteligencia · RF11
-            </span>
-            <span className="text-xs text-slate-500 font-medium">
-              Métricas estandarizadas del informe final (K1 a K7)
-            </span>
+    <div className="space-y-4">
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <span className="text-[10px] font-bold bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded">S4 Inteligencia · RF11</span>
+            <h1 className="text-xl font-bold text-slate-900 mt-1 flex items-center gap-2">
+              <BarChart3 className="w-5 h-5 text-indigo-700" /> Tablero de gestión de horarios
+            </h1>
           </div>
-          <h1 className="text-xl font-bold text-slate-900 mt-1">
-            Tablero de Indicadores y Analítica de Horarios
-          </h1>
+          <button onClick={exportarCsv} disabled={!data}
+            className="flex items-center gap-1.5 text-xs font-semibold border border-slate-300 px-3 py-1.5 rounded-lg hover:bg-slate-50">
+            <Download className="w-4 h-4" /> Exportar CSV
+          </button>
         </div>
 
-        <button
-          onClick={() => setEscenarioActivo(!escenarioActivo)}
-          className="flex items-center space-x-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-3.5 py-2 rounded-lg shadow-sm transition"
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>{escenarioActivo ? 'Ocultar Planificador S4' : 'Simular Escenario S4'}</span>
-        </button>
+        <div className="flex flex-wrap items-end gap-3 text-xs" role="group" aria-label="Filtros del tablero">
+          <Filter className="w-4 h-4 text-slate-500 mb-2" />
+          <label className="flex flex-col gap-1 font-semibold text-slate-700">
+            Escuela (S1)
+            <select value={escuelaId} onChange={(e) => setEscuelaId(e.target.value)}
+              className="border border-slate-300 rounded px-2 py-1.5 font-normal">
+              <option value="">Todas las escuelas</option>
+              {escuelas.map((e, i) => (
+                <option key={e.id} value={e.id}>{SIGLA_S1[i] ?? 'S1'} · {e.nombre.replace('Escuela de ', '')}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 font-semibold text-slate-700">
+            Período
+            <select value={periodoId} onChange={(e) => setPeriodoId(e.target.value)}
+              className="border border-slate-300 rounded px-2 py-1.5 font-normal">
+              <option value="">Todos los períodos</option>
+              {periodos.map((p) => <option key={p.id} value={p.id}>{p.etiqueta}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 font-semibold text-slate-700">
+            Fecha de corte
+            <input type="date" value={corte} onChange={(e) => setCorte(e.target.value)}
+              className="border border-slate-300 rounded px-2 py-1 font-normal" />
+          </label>
+          {corte && <button onClick={() => setCorte('')} className="text-blue-700 underline mb-1.5">Usar fecha de hoy</button>}
+        </div>
       </div>
 
-      {/* Planificador de Escenarios Sintéticos S4 */}
-      {escenarioActivo && (
-        <div className="bg-indigo-950 text-white p-5 rounded-xl border border-indigo-800 shadow-md space-y-4">
-          <div className="flex items-center justify-between border-b border-indigo-800 pb-2">
-            <div className="flex items-center space-x-2 text-xs font-bold uppercase tracking-wider text-indigo-200">
-              <Sparkles className="w-4 h-4 text-amber-400" />
-              <span>S4 Planificador de Escenarios Prospectivos (Período 2026-2 Simulado)</span>
+      <Ayuda titulo="¿Cómo leer este tablero?">{TEXTOS_AYUDA.nc}</Ayuda>
+
+      {error && <div className="bg-red-50 border border-red-200 text-red-800 text-xs p-3 rounded-lg">{error}</div>}
+      {cargando && <div className="text-xs text-slate-400 p-4">Calculando indicadores…</div>}
+
+      {data && !cargando && (
+        <>
+          <BloqueDiagnostico data={data} />
+
+          <div className="bg-slate-50 border border-slate-200 p-5 rounded-xl space-y-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-1">
+              <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                Indicadores operativos K3–K7 (datos sintéticos de la demostración)
+              </h2>
+              <span className="text-[11px] text-slate-500">Corte: {data.filtros.corte}</span>
             </div>
-            <span className="text-[10px] bg-indigo-800 px-2 py-0.5 rounded text-indigo-200 font-mono">
-              Resultado de simulación
-            </span>
+            <GrillaKpis data={data} />
+            <p className="text-[11px] text-slate-500">{data.aviso}</p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-            <div className="p-3 bg-indigo-900/60 rounded-lg border border-indigo-700">
-              <div className="text-indigo-300 font-semibold">Tasa de Ocupación Aulas Proyectada</div>
-              <div className="text-2xl font-bold text-white mt-1">74.8 %</div>
-              <p className="text-[10px] text-indigo-200 mt-1">Estimación considerando oferta de 59 asignaturas y restricción de franjas matutinas.</p>
-            </div>
-            <div className="p-3 bg-indigo-900/60 rounded-lg border border-indigo-700">
-              <div className="text-indigo-300 font-semibold">Riesgo de Cruces en 1º y 2º Semestre</div>
-              <div className="text-2xl font-bold text-amber-300 mt-1">Bajo (3.2%)</div>
-              <p className="text-[10px] text-indigo-200 mt-1">Compatibilidad docente garantizada por alta disponibilidad de Ciencias Básicas.</p>
-            </div>
-            <div className="p-3 bg-indigo-900/60 rounded-lg border border-indigo-700">
-              <div className="text-indigo-300 font-semibold">Demanda de Capacidad en Laboratorios</div>
-              <div className="text-2xl font-bold text-emerald-300 mt-1">Estable (88%)</div>
-              <p className="text-[10px] text-indigo-200 mt-1">LAB-COMP-01 y LAB-COMP-02 cubren requerimientos de Programación e Investigación de Operaciones.</p>
-            </div>
+          <div className="bg-white border border-slate-200 p-4 rounded-xl">
+            <h3 className="text-xs font-bold text-slate-800 uppercase mb-2">Indicadores complementarios (futuros)</h3>
+            <ul className="text-xs text-slate-600 space-y-1">
+              {data.complementarios.map((c) => (
+                <li key={c.id}><strong>{c.id} · {c.nombre}:</strong> N/C. {c.motivo_nc}</li>
+              ))}
+            </ul>
           </div>
-        </div>
+        </>
       )}
-
-      {/* Tarjeta Fija de Diagnóstico (K1 y K2) */}
-      <div className="bg-amber-50/70 border border-amber-200 p-5 rounded-xl space-y-3">
-        <div className="flex items-center space-x-2">
-          <HelpCircle className="w-4 h-4 text-amber-700" />
-          <h2 className="text-xs font-bold text-amber-900 uppercase tracking-wider">
-            Antecedentes del Diagnóstico (Percepciones Estudiantiles Previas)
-          </h2>
-        </div>
-        <p className="text-xs text-slate-600">
-          Resultados de la encuesta exploratoria realizada a estudiantes de Ingeniería Civil Industrial de la ULS (n = 29, muestra voluntaria).
-        </p>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-white p-4 rounded-lg border border-amber-200 shadow-2xs">
-            <div className="text-xs font-semibold text-slate-500">K1 · Choques Horarios Percibidos</div>
-            <div className="text-2xl font-black text-amber-800 mt-1">62.1 %</div>
-            <div className="text-xs text-slate-600 mt-1">18 de 29 estudiantes encuestados</div>
-            <div className="text-[11px] text-slate-500 mt-0.5">Nota: Mide experiencia percibida; no constituye tasa oficial de colisiones institucionales.</div>
-          </div>
-
-          <div className="bg-white p-4 rounded-lg border border-amber-200 shadow-2xs">
-            <div className="text-xs font-semibold text-slate-500">K2 · Cambios Horarios Percibidos</div>
-            <div className="text-2xl font-black text-amber-800 mt-1">55.2 %</div>
-            <div className="text-xs text-slate-600 mt-1">16 de 29 estudiantes encuestados</div>
-            <div className="text-[11px] text-slate-500 mt-0.5">Nota: Estudiantes que reportaron modificaciones sobre horarios informados.</div>
-          </div>
-        </div>
-      </div>
-
-      {/* KPI Operativos (K3 a K7) */}
-      <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
-        <div>
-          <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-            Indicadores Operativos Calculados en Tiempo Real (K3 a K7)
-          </h2>
-          <p className="text-xs text-slate-500">
-            Regla del sistema: Si el denominador es 0 o no hay datos suficientes, se exhibe 'No calculable' (nunca cero artificial).
-          </p>
-        </div>
-
-        {cargando ? (
-          <div className="text-center py-8 text-xs text-slate-400">Calculando indicadores...</div>
-        ) : kpi ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {Object.entries(kpi.kpis_operativos).map(([key, item]) => (
-              <div key={key} className="bg-slate-50 p-4 rounded-lg border border-slate-200 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-600">
-                    <span>{key}</span>
-                    <span className="text-[10px] bg-slate-200 text-slate-800 px-2 py-0.5 rounded font-mono">
-                      Num: {item.numerador} / Den: {item.denominador}
-                    </span>
-                  </div>
-                  <h3 className="text-sm font-bold text-slate-800 mt-1">{item.nombre}</h3>
-                </div>
-
-                <div className="mt-4">
-                  <div className="text-3xl font-black text-blue-900">
-                    {item.valor !== 'No calculable' ? `${item.valor} ${item.unidad}` : 'No calculable'}
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-1.5 leading-snug">
-                    {item.interpretacion}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </div>
     </div>
   );
 };

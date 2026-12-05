@@ -103,7 +103,7 @@ export const CatalogoView: React.FC = () => {
       {/* Tabla de Asignaturas */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex justify-between items-center text-xs text-slate-600 font-medium">
-          <span>Mostrando {asignaturasFiltradas.length} asignaturas documentales de ICI</span>
+          <span>Mostrando {asignaturasFiltradas.length} asignaturas · Fuente: planilla "Asignaturas Ingeniería Civil Industrial ULS" (plan antiguo). *Prestador y obligatoriedad son simulados.</span>
           <span className="text-[11px] bg-slate-200 text-slate-700 px-2 py-0.5 rounded font-mono">
             Plan 12 Semestres
           </span>
@@ -116,9 +116,10 @@ export const CatalogoView: React.FC = () => {
                 <th className="py-2.5 px-3">Código</th>
                 <th className="py-2.5 px-3">Asignatura</th>
                 <th className="py-2.5 px-2 text-center">Nivel</th>
-                <th className="py-2.5 px-3 text-center">Horas (T / L)</th>
-                <th className="py-2.5 px-2 text-center">Créditos</th>
-                <th className="py-2.5 px-3">Depto. Prestador</th>
+                <th className="py-2.5 px-3 text-center">T / L / CT</th>
+                <th className="py-2.5 px-2 text-center">Periodicidad</th>
+                <th className="py-2.5 px-3">Requisito(s)</th>
+                <th className="py-2.5 px-3">Depto. Prestador*</th>
                 <th className="py-2.5 px-3 text-center">Estado Demanda</th>
                 <th className="py-2.5 px-3 text-center">Acciones S1</th>
               </tr>
@@ -126,7 +127,7 @@ export const CatalogoView: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {cargando ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-400">
+                  <td colSpan={9} className="py-8 text-center text-slate-400">
                     Cargando catálogo curricular...
                   </td>
                 </tr>
@@ -147,13 +148,16 @@ export const CatalogoView: React.FC = () => {
                     <td className="py-2.5 px-2 text-center font-bold text-slate-700">
                       {asig.nivel}º
                     </td>
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-600">
-                      {asig.horas_teoria}h T / {asig.horas_lab}h L
+                    <td className="py-2.5 px-3 text-center font-mono text-slate-600 whitespace-nowrap" title="Horas de teoría / laboratorio / créditos según la planilla">
+                      {asig.horas_teoria} / {asig.horas_lab} / {asig.creditos}
                     </td>
-                    <td className="py-2.5 px-2 text-center font-semibold text-slate-700">
-                      {asig.creditos}
+                    <td className="py-2.5 px-2 text-center text-slate-700">
+                      {asig.periodicidad}
                     </td>
-                    <td className="py-2.5 px-3 text-slate-600 font-medium">
+                    <td className="py-2.5 px-3 text-slate-600 font-mono text-[11px]" title={asig.prerrequisitos.length ? `Relacionado con: ${asig.prerrequisitos.join(', ')}` : ''}>
+                      {asig.requisito_original || '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-500 font-medium" title="Asignación simulada: la planilla no indica el departamento prestador">
                       {asig.prestador_nombre}
                     </td>
                     <td className="py-2.5 px-3 text-center">
